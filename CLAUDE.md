@@ -18,7 +18,15 @@
   something failed or was skipped), items needing RAWASY's confirmation, known limitations, how to
   run, and next steps.
 - Also save the report as `docs/reports/YYYY-MM-DD-<topic>.md`, then commit and push it with the work.
-- Latest report: `docs/reports/2026-11-27-vercel-test-deployment-assessment.md` (a temporary Vercel test deployment,
+- Latest report: `docs/reports/2026-11-27-vercel-test-db-compat.md` (the Vercel test database: the Owner's D-1 to D-3
+  built and verified on MariaDB Cloud 12.3.3 — TLS ends at its MaxScale proxy, so the app account is REQUIRE NONE only
+  after a throwaway account proved the endpoint admits no plain text; the probe's transport checks; connection
+  collation, snapshot isolation off, 15 s idle timeout, a policy-proof password; 13 migrations and the release media
+  applied; D-4 network access prepared, not authorized; deployment NO-GO until D-4; the integration suite not run).
+  Gotchas there: clone with `core.autocrlf=false` (the migration runner hashes each SQL file), `NODE_OPTIONS=
+  --network-family-autoselection-attempt-timeout=5000` on a NAT64 network, KILL does nothing behind MaxScale. Before
+  it: `2026-11-27-vercel-test-database-setup.md` (the first set-up run, stopped before migrations; its plain-text
+  evidence corrected) and `docs/reports/2026-11-27-vercel-test-deployment-assessment.md` (a temporary Vercel test deployment,
   read-only assessment: the static site + the Admin / CMS feasible with Vercel-only changes C1–C5; the database-backed
   public site not as built; Next.js 16.4.1's 7 new moderate advisories; decisions V1–V6; nothing created or deployed)
   (earlier: `2026-11-16-admin-a9-phase-a-hosting-assessment.md` (the phase A evidence log, in progress: A14 done, P-1),
