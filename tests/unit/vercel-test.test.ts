@@ -77,6 +77,60 @@ describe("C3: verified TLS to the database (DB_SSL, DB_SSL_CA)", () => {
   });
 });
 
+describe("the test database's set-up (scripts/vercel-db-setup.mjs)", () => {
+  const run = (args: string[], env: Record<string, string>) => {
+    try {
+      execFileSync(process.execPath, [join(ROOT, "scripts/vercel-db-setup.mjs"), ...args], {
+        env: { PATH: process.env.PATH ?? "", ...env },
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      return { status: 0, stderr: "" };
+    } catch (error) {
+      const failed = error as { status: number; stderr: Buffer };
+      return { status: failed.status, stderr: failed.stderr.toString() };
+    }
+  };
+
+  test("refuses, before connecting, without its file, verified TLS, the administrator, a new user, or with a password already saved", () => {
+    const dir = mkdtempSync(join(tmpdir(), "vtsetup-"));
+    try {
+      const file = join(dir, ".env.vtest");
+      writeFileSync(file, "DB_HOST=db.example.test\n");
+      const base = { DB_HOST: "db.example.test", DB_NAME: "rawasy_vtest", DB_USER: "rawasy_vt", DB_SSL: "require", DB_ADMIN_USER: "admin", DB_ADMIN_PASSWORD: "x" };
+      const cases: [string[], Record<string, string>, RegExp][] = [
+        [[], base, /usage/],
+        [[`--write-password=${file}`, "--other"], base, /usage/],
+        [[`--write-password=${join(dir, "missing")}`], base, /does not exist/],
+        [[`--write-password=${file}`], { ...base, DB_SSL: "" }, /DB_SSL=require is required/],
+        [[`--write-password=${file}`], { ...base, DB_ADMIN_PASSWORD: "" }, /DB_ADMIN_USER and DB_ADMIN_PASSWORD/],
+        [[`--write-password=${file}`], { ...base, DB_USER: "admin" }, /must be a new user/],
+        [[`--write-password=${file}`], { ...base, DB_USER: "bad-name" }, /letters, digits and _/],
+        [[`--write-password=${file}`], { ...base, DB_HOST: "203.0.113.5" }, /not an IP address/],
+      ];
+      for (const [args, env, message] of cases) {
+        const result = run(args, env);
+        assert.equal(result.status, 1, `${args.join(" ")} ${JSON.stringify(env)}`);
+        assert.match(result.stderr, message);
+      }
+      writeFileSync(file, "DB_HOST=db.example.test\nDB_PASSWORD=kept\n");
+      const kept = run([`--write-password=${file}`], base);
+      assert.equal(kept.status, 1);
+      assert.match(kept.stderr, /already holds a DB_PASSWORD: nothing changed/);
+      assert.equal(readFileSync(file, "utf8"), "DB_HOST=db.example.test\nDB_PASSWORD=kept\n");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("grants exactly the rights the TLS drill proved, REQUIRE SSL, and never prints the password", () => {
+    const source = readFileSync(join(ROOT, "scripts/vercel-db-setup.mjs"), "utf8");
+    assert.match(source, /const GRANTS = "SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX, DROP, REFERENCES";/);
+    assert.match(source, /CREATE USER \?@'%' IDENTIFIED BY \? REQUIRE SSL/);
+    assert.match(source, /ssl: tlsOptions\(config\)/);
+    assert.doesNotMatch(source, /console\.(log|error)\([^)]*password/);
+  });
+});
+
 describe("C5: media storage stays off on Vercel", () => {
   test("VERCEL refuses the store whatever RAWASY_DATA_DIR says; elsewhere unchanged", () => {
     const dir = join(tmpdir(), "rawasy-data-test");
@@ -135,7 +189,7 @@ describe("C1: the held-back release files never reach Vercel", () => {
 
   test("the upload holds the build's sources and public files, never a held-back file, an .env file, a key, docs or tests", async () => {
     for (const file of await heldBackFiles(ROOT)) assert.equal(uploads(file), false, file);
-    for (const path of [".env", ".env.vtest", ".env.local", ".env.production", "src/.env", "public/.env", "ca.pem", "src/server/db/ca.pem", "secrets/db.key",
+    for (const path of [".env", ".env.vtest", ".env.vtest-admin", "DEPLOYED_COMMIT", "scripts/vercel-db-setup.mjs", "scripts/vercel-db-probe.mjs", ".env.local", ".env.production", "src/.env", "public/.env", "ca.pem", "src/server/db/ca.pem", "secrets/db.key",
       ".git/config", ".vercel/project.json", "docs/reports/x.md", "docs/admin/A9-STAGING-PACKAGE.md", "tests/unit/x.test.ts", "e2e/site.spec.ts",
       "e2e-admin/server.mjs", "review.playwright.config.ts", "scripts/backup.mjs", "scripts/package-namecheap.mjs", "drizzle/0000_access_control.sql",
       "server.js", "CLAUDE.md", "README.md", "node_modules/next/package.json", ".next/BUILD_ID", "test-results/x", "rawasy-app.tar.gz"]) {

@@ -5,7 +5,10 @@
 > **This is the `vercel-test` branch** (the Owner's Vercel test authorization, C1–C5): a temporary, private Vercel test of
 > the static website and the Admin / CMS. Never merge it into `claude/new-session-5eijs6` or `main`; production stays the
 > Namecheap release. Its changes, its rules and the operator steps: `docs/VERCEL-TEST.md`. Every Vercel-only behaviour
-> keys on `VERCEL`, so a build without it is the Namecheap release.
+> keys on `VERCEL`, so a build without it is the Namecheap release. Run the Vercel CLI only in a copy of this branch with
+> `.git` deleted: run without prompts (an agent, `--yes`), it connects the folder's Git repository to the project, and
+> the Owner forbids a Git connection. Never print a password, key or `.env` file; never deploy without the Owner's
+> approval, and never `--prod`.
 
 ## How the user wants reports
 

@@ -19,103 +19,138 @@ sets it, so its configuration and output are unchanged.
 | C3 | Verified TLS to the database (`DB_SSL=require`, `DB_SSL_CA`). The chain is checked, the certificate must name `DB_HOST`, and TLS 1.2 or later is required. On Vercel the database is refused without it | `src/server/config/env.ts`, `src/server/db/pool.ts`, `scripts/db-migrate.mjs` |
 | C4 | `X-Robots-Tag: noindex, nofollow` on every answer. A database-content build is refused on Vercel | `vercel.json`, `next.config.ts` |
 | C5 | Media storage is off on Vercel, whatever `RAWASY_DATA_DIR` says. Uploads answer "Media storage is not configured on this server"; release photos show as before | `src/server/media/storage.ts` |
-| — | A database probe, run before anything is migrated | `scripts/vercel-db-probe.mjs` |
+| — | The test database's set-up (its database and least-privilege user) and a probe, run before anything is migrated | `scripts/vercel-db-setup.mjs`, `scripts/vercel-db-probe.mjs` |
 | — | Backups refuse a TLS database; they are not part of this test | `scripts/backup.mjs` |
 
 ## Never
 
 - Production, DNS, a custom domain, Namecheap or the VPS.
 - `vercel --prod`.
-- A Git connection: `vercel.json` disables Git deployments.
-- `CONTENT_SOURCE`, `RAWASY_DATA_DIR` or `MAIL_TRANSPORT` set on Vercel.
+- A Git connection. `vercel.json` disables Git deployments, and every command below runs in a copy of the branch that
+  is **not a Git repository**: Vercel's CLI 65 connects the folder's Git repository to the project by itself when it
+  runs without prompts (`--yes`, or any agent such as Claude Code), so a Git checkout would connect GitHub.
+- `CONTENT_SOURCE`, `RAWASY_DATA_DIR`, `MAIL_TRANSPORT` or `NEXT_PUBLIC_SITE_URL` set on Vercel.
 - A Namecheap or VPS password, or any production data.
-- A secret in this repository, in chat or in a report.
+- A secret in this repository, in chat or in a report. The commands below move each secret from a local file into its
+  place without showing it.
 
-## 1. The test database
+## 0. Already done (by the engineer, through the Vercel connector)
 
-Use a new MariaDB 11.4 server that holds nothing else, never Namecheap's or the VPS's.
+- **Team:** Rawasy Metal (`rawasy-metal`), on the Pro trial.
+- **Project:** `rawasy-vtest`, created without Git.
+  - Vercel Authentication on **all deployments**.
+  - The toolbar is off.
+  - Node.js 22.x.
+- **Preview variables:**
 
-1. Create it in **AWS us-east-2 (Ohio)**, beside the functions: `vercel.json` runs them in `cle1` (Cleveland, AWS
-   us-east-2). MariaDB Cloud's serverless free tier runs there; AWS RDS for MariaDB offers it too.
-2. Require TLS, and allow connections from anywhere. Vercel's outgoing addresses change, so an IP allowlist cannot
-   name them; this is acceptable only because the database holds test data.
-3. Create the database and a user with rights on it only:
+  | Variable | Value |
+  |---|---|
+  | `ADMIN_ENABLED` | `1` |
+  | `APP_ENV` | `staging` |
+  | `ADMIN_BASE_URL` | `https://rawasy-vtest-rawasy-metal.vercel.app` (the alias of step 4) |
+  | `TRUSTED_PROXY_HOPS` | `1` |
+  | `DB_SSL` | `require` |
+  | `DB_POOL_LIMIT` | `2` |
+  | `DB_NAME` | `rawasy_vtest` |
+  | `DB_USER` | `rawasy_vt` |
+  | `AUTH_ENCRYPTION_KEY_VERSION` | `1` |
 
-   ```sql
-   CREATE DATABASE rawasy_vtest CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_520_ci;
-   CREATE USER 'rawasy_vt'@'%' IDENTIFIED BY '<a new long random password>' REQUIRE SSL;
-   GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX, DROP, REFERENCES ON rawasy_vtest.* TO 'rawasy_vt'@'%';
+- **Left for step 3:** `DB_HOST`, `DB_PORT`, `DB_SSL_CA` (only if needed), `DB_PASSWORD` and `AUTH_ENCRYPTION_KEY`.
+
+## 1. The test database (the Owner, in the provider's dashboard)
+
+Use a new MariaDB server that holds nothing else, never Namecheap's or the VPS's.
+
+1. MariaDB Cloud's free serverless database: **AWS, us-east-2 (Ohio)**, beside the functions. `vercel.json` runs them
+   in `cle1` (Cleveland, AWS us-east-2).
+2. Allow your computer's address in its firewall for the set-up.
+3. From its Connect window, note:
+   - the host name and port;
+   - the administrator's user name and password;
+   - the CA certificate file, if one is offered. Save it next to the copy of the branch.
+
+The set-up script (step 2) creates the database and the app's user. No SQL needs typing.
+
+## 2. Prepare it from your computer (Claude Code can run all of this)
+
+You need Node.js 22.22 and Git.
+
+1. **A copy of the branch that is not a Git repository.** Do this in a folder that is not inside a Git repository:
+
+   ```
+   git clone --depth 1 --branch vercel-test https://github.com/Delowar01/Rawasy-Metal-Website.git rawasy-vtest
+   cd rawasy-vtest
+   git rev-parse HEAD > DEPLOYED_COMMIT
    ```
 
-   This grant is proven sufficient: the local TLS drill ran every migration and command below with exactly these rights.
-4. Download the provider's CA certificate, unless its certificates chain to a public root.
+   Then delete the `.git` folder: `rm -rf .git` on macOS / Linux, `Remove-Item -Recurse -Force .git` in PowerShell.
+   Check it worked: `git rev-parse --is-inside-work-tree` must fail. Then run `npm ci`.
+2. **`.env.vtest`.** It is never committed or uploaded:
 
-## 2. Prepare it from your computer
+   ```
+   DB_HOST=<the server's host name, not an IP address>
+   DB_PORT=<the port>
+   DB_NAME=rawasy_vtest
+   DB_USER=rawasy_vt
+   DB_SSL=require
+   DB_SSL_CA=<path of the CA file; leave the line out if the provider gave none>
+   APP_ENV=staging
+   ADMIN_BASE_URL=https://rawasy-vtest-rawasy-metal.vercel.app
+   AUTH_ENCRYPTION_KEY_VERSION=1
+   ```
 
-You need Node.js 22.22 and a clean clone of this branch, followed by `npm ci`.
+   Add a new key without showing it:
+   `node -e "require('fs').appendFileSync('.env.vtest', 'AUTH_ENCRYPTION_KEY=' + require('crypto').randomBytes(32).toString('base64') + '\n')"`
+3. **`.env.vtest-admin`**, the administrator account, deleted after step 4 of this list:
 
-Write `.env.vtest` in the clone. Never commit it; `.vercelignore` never uploads it.
+   ```
+   DB_ADMIN_USER=<the administrator's user name>
+   DB_ADMIN_PASSWORD=<its password>
+   ```
 
-```
-DB_HOST=<the server's host name, not an IP address>
-DB_PORT=3306
-DB_NAME=rawasy_vtest
-DB_USER=rawasy_vt
-DB_PASSWORD=<the password>
-DB_SSL=require
-DB_SSL_CA=<path of the CA file; omit if the certificate chains to a public root>
-APP_ENV=staging
-ADMIN_BASE_URL=https://<alias>.vercel.app
-AUTH_ENCRYPTION_KEY=<new: node -e "console.log(require('crypto').randomBytes(32).toString('base64'))">
-AUTH_ENCRYPTION_KEY_VERSION=1
-```
+4. Run these commands, in order:
+   1. `node --env-file=.env.vtest --env-file=.env.vtest-admin scripts/vercel-db-setup.mjs --write-password=.env.vtest`
+      - It creates the database and `rawasy_vt` (`REQUIRE SSL`, rights on that database only).
+      - It writes the new password into `.env.vtest`, without showing it, and signs in as the user to prove it.
+      - If the provider refuses a step, it says which one; tell the engineer.
+   2. Delete `.env.vtest-admin`.
+   3. `node --env-file=.env.vtest scripts/vercel-db-probe.mjs`
+      - No line may say FAIL; send the output to the engineer (it holds no secret).
+      - It creates and drops two tables named `rawasy_probe_<random>`.
+   4. `node --env-file=.env.vtest scripts/db-migrate.mjs up`. An empty database needs no backup file. Add
+      `--set-database-default` only if the probe warned about the database default.
+   5. `node --env-file=.env.vtest scripts/media-import-release.mjs`. It registers the 143 release files; the 13
+      held-back ones are registered as restricted.
 
-Then, in order:
+## 3. The remaining Vercel variables (from the same folder)
 
-1. `node --env-file=.env.vtest scripts/vercel-db-probe.mjs`
-   - No line may say FAIL; read any WARN. It prints no host, user or password.
-   - It creates and drops two tables named `rawasy_probe_<random>`.
-2. `node --env-file=.env.vtest scripts/db-migrate.mjs up`
-   - An empty database needs no backup file.
-   - Add `--set-database-default` only if the probe warned about the database default.
-3. `node --env-file=.env.vtest scripts/media-import-release.mjs` registers 143 release files; the 13 held-back ones are
-   registered as restricted.
+1. Run `npx vercel@65.15.0 login`, then `npx vercel@65.15.0 link --yes --scope rawasy-metal --project rawasy-vtest`.
+   - The folder is not a Git repository, so nothing is connected.
+   - Afterwards, the project still shows no Git repository (Settings → Git).
+2. On macOS / Linux, each value goes from `.env.vtest` straight to Vercel, never on screen:
 
-## 3. The Vercel project
+   ```
+   v() { sed -n "s/^$1=//p" .env.vtest | tr -d '\r\n'; }
+   for k in DB_HOST DB_PORT; do v $k | npx vercel@65.15.0 env add $k --environment preview --no-sensitive --yes --scope rawasy-metal; done
+   for k in DB_PASSWORD AUTH_ENCRYPTION_KEY; do v $k | npx vercel@65.15.0 env add $k --environment preview --sensitive --yes --scope rawasy-metal; done
+   ```
 
-1. `npx vercel@65.15.0 login`, then `npx vercel@65.15.0 link` in the clone. Create a project, for example
-   `rawasy-vtest`, and do not connect Git.
-2. Settings:
-   - **Deployment Protection:** Vercel Authentication for **All Deployments**, which also covers the generated
-     `*.vercel.app` addresses and aliases. Vercel lists it on all plans; if it is not offered, use Standard Protection,
-     and check the alias's sign-in wall in step 5.
-   - **Vercel Toolbar:** off.
-   - **Environment Variables (Preview):** mark the password and the key **Sensitive**.
-
-     | Variable | Value |
-     |---|---|
-     | `ADMIN_ENABLED` | `1` |
-     | `APP_ENV` | `staging` |
-     | `ADMIN_BASE_URL` | `https://<alias>.vercel.app` |
-     | `TRUSTED_PROXY_HOPS` | `1` (Vercel sets the visitor's own address) |
-     | `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` | as in `.env.vtest` |
-     | `DB_SSL` | `require` |
-     | `DB_SSL_CA` | the CA certificate's PEM text (paste the whole file), only if needed |
-     | `DB_POOL_LIMIT` | `2` |
-     | `AUTH_ENCRYPTION_KEY`, `AUTH_ENCRYPTION_KEY_VERSION` | as in `.env.vtest` |
-
-   - Leave `CONTENT_SOURCE`, `RAWASY_DATA_DIR`, `MAIL_TRANSPORT` and `NEXT_PUBLIC_SITE_URL` unset. The public pages
-     then stay byte for byte the approved release, and their canonical addresses stay the production domain, which is
-     never indexed from here.
+   Only if a CA file is used:
+   `npx vercel@65.15.0 env add DB_SSL_CA --environment preview --no-sensitive --yes --scope rawasy-metal < <the CA file>`
+   (the variable holds the PEM text).
+   In PowerShell, read each value with `Select-String` and pipe it the same way. Or paste the two secrets in the
+   dashboard (Settings → Environment Variables, Preview, **Sensitive**).
 
 ## 4. Deploy (only with the Owner's approval)
 
 ```
-npx vercel@65.15.0 deploy
-npx vercel@65.15.0 alias set <deployment address> <alias>.vercel.app
+npx vercel@65.15.0 deploy --scope rawasy-metal
+npx vercel@65.15.0 alias set <the deployment address it prints> rawasy-vtest-rawasy-metal.vercel.app --scope rawasy-metal
 ```
 
-`deploy` makes a preview deployment. Never add `--prod`.
+- `deploy` makes a preview deployment. Never add `--prod`.
+- If the alias is refused, choose another `*-rawasy-metal.vercel.app` name. Then set `ADMIN_BASE_URL` to it (and in
+  `.env.vtest`), and deploy again: the admin accepts changes only from that address.
 
 ## 5. Smoke checks
 
@@ -142,5 +177,5 @@ npx vercel@65.15.0 alias set <deployment address> <alias>.vercel.app
 
 1. Delete the Vercel project.
 2. Delete the database server.
-3. Discard the test key and `.env.vtest`.
+3. Discard the test key, `.env.vtest` and the folder.
 4. End the Pro trial, or downgrade.
