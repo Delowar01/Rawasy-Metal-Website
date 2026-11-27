@@ -12,7 +12,13 @@
  * Over verified TLS (DB_SSL=require is required), it:
  * - creates DB_NAME with utf8mb4 / utf8mb4_unicode_520_ci if it does not exist;
  * - creates DB_USER@'%' with a new random password, REQUIRE SSL. If the user exists it stops, unless --new-password
- *   (then the password is replaced);
+ *   (then the password is replaced). The password meets the server's simple_password_check settings by construction
+ *   (the Owner's decision D-3; scripts/vercel-db-lib.mjs), and is checked against them before it is used;
+ * - with --tls-ends-at-proxy (the Owner's decision D-1, MariaDB Cloud's serverless tier only): REQUIRE NONE instead,
+ *   because TLS ends at the provider's proxy and the server sees every session as plain (REQUIRE SSL can never sign
+ *   in). Only after two checks, before anything is changed: the server must indeed see this verified TLS connection
+ *   as plain, and the endpoint must admit no plain-text sign-in (a throwaway account with no rights, created, tried
+ *   over TLS and without, and dropped). The client keeps verified TLS 1.2+ with the host name checked either way;
  * - writes DB_PASSWORD=<password> into the file --write-password names, owner-only, before anything else can fail;
  * - grants exactly SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX, DROP, REFERENCES on DB_NAME (what the
  *   migrations and the app need; proven by the TLS drill);
@@ -21,7 +27,6 @@
  * It prints what it did, never the host, a user's password or the certificate.
  * Exit 0: done. 1: refused or failed (the message says why). 2: it could not connect as the administrator.
  */
-import { randomBytes } from "node:crypto";
 import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 
 const warn = process.rawListeners("warning");
@@ -30,6 +35,7 @@ process.on("warning", (w) => w.code === "MODULE_TYPELESS_PACKAGE_JSON" || warn.f
 const { readDbConfig } = await import("../src/server/config/env.ts");
 const { CONNECTION_CHARSET, describeDbError, tlsOptions } = await import("../src/server/db/pool.ts");
 const { createConnection } = await import("mysql2/promise");
+const { meetsDbPasswordPolicy, newDbPassword, passwordPolicyFrom, plaintextAdmission, transportOf } = await import("./vercel-db-lib.mjs");
 
 const GRANTS = "SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX, DROP, REFERENCES";
 const why = (error) => {
@@ -44,9 +50,12 @@ const stop = (message, code = 1) => {
 const args = process.argv.slice(2);
 const target = args.find((a) => a.startsWith("--write-password="))?.slice("--write-password=".length);
 const replace = args.includes("--new-password");
-if (!target || args.some((a) => !a.startsWith("--write-password=") && a !== "--new-password")) {
-  stop("usage: node --env-file=.env.vtest --env-file=.env.vtest-admin scripts/vercel-db-setup.mjs --write-password=.env.vtest [--new-password]", 1);
+const tlsAtProxy = args.includes("--tls-ends-at-proxy");
+if (!target || args.some((a) => !a.startsWith("--write-password=") && a !== "--new-password" && a !== "--tls-ends-at-proxy")) {
+  stop("usage: node --env-file=.env.vtest --env-file=.env.vtest-admin scripts/vercel-db-setup.mjs --write-password=.env.vtest [--new-password] [--tls-ends-at-proxy]", 1);
 }
+// The account's own TLS requirement: SSL, or NONE only for a provider whose proxy ends TLS (checked below).
+const requirement = tlsAtProxy ? "NONE" : "SSL";
 if (!existsSync(target)) stop(`${target} does not exist: write it first (docs/VERCEL-TEST.md §2).`);
 // `node --env-file` never overrides a variable the terminal already sets: a DB_* value left there from other work would
 // point this at another server. Every DB_* line of the file must be what this process sees.
@@ -99,26 +108,56 @@ try {
   stop(`could not connect as the administrator: ${why(error)}.`, 2);
 }
 
-const password = randomBytes(24).toString("base64url");
+const step = (text) => console.log(`- ${text}`);
+// D-1: REQUIRE NONE only where TLS ends at a proxy, and only once the endpoint is shown to admit no plain text.
+if (tlsAtProxy) {
+  let gate;
+  try {
+    const [[seen]] = await conn.query("SHOW SESSION STATUS LIKE 'Ssl_version'");
+    if (seen?.Value) {
+      await conn.end().catch(() => {});
+      stop(`--tls-ends-at-proxy refused: the server sees this connection's TLS (${seen.Value}), so REQUIRE SSL works here. Run without it.`);
+    }
+    gate = await plaintextAdmission(conn, app, tlsOptions(app));
+  } catch (error) {
+    await conn.end().catch(() => {});
+    stop(`--tls-ends-at-proxy: the plain-text check could not run: ${why(error)}. Nothing changed.`);
+  }
+  if (!gate.ok) {
+    await conn.end().catch(() => {});
+    stop(`--tls-ends-at-proxy refused: ${gate.detail}. Nothing changed; the account keeps REQUIRE SSL.`);
+  }
+  step(`TLS ends at the provider's proxy (the server sees this verified TLS connection as plain); plain text refused: ${gate.detail}`);
+}
+
+let password;
+try {
+  const policy = passwordPolicyFrom((await conn.query("SHOW VARIABLES LIKE 'simple\\_password\\_check\\_%'"))[0]);
+  password = newDbPassword(policy);
+  if (!meetsDbPasswordPolicy(password, policy)) throw new Error("the new password does not meet the server's policy");
+  step(`password: new, random, ${password.length} characters, meets the server's policy (${policy.minimalLength}+ characters, ${policy.digits}+ digit, ${policy.lettersSameCase}+ of each case, ${policy.otherCharacters}+ other)`);
+} catch (error) {
+  await conn.end().catch(() => {});
+  stop(`the password policy could not be read or met: ${error?.code ? why(error) : error?.message}. Nothing changed.`);
+}
 const savePassword = () => {
   const line = `DB_PASSWORD=${password}`;
   const text = /^DB_PASSWORD=.*$/m.test(current) ? current.replace(/^DB_PASSWORD=.*$/m, line) : `${current.replace(/\n?$/, "\n")}${line}\n`;
   writeFileSync(target, text, { mode: 0o600 });
   chmodSync(target, 0o600);
 };
-const step = (text) => console.log(`- ${text}`);
 try {
   await conn.query(`CREATE DATABASE IF NOT EXISTS \`${app.database}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_520_ci`);
   step(`database ${app.database}: ready (utf8mb4 / utf8mb4_unicode_520_ci for new tables)`);
   try {
-    await conn.query("CREATE USER ?@'%' IDENTIFIED BY ? REQUIRE SSL", [app.user, password]);
-    step(`user ${app.user}: created, REQUIRE SSL`);
+    await conn.query(`CREATE USER ?@'%' IDENTIFIED BY ? REQUIRE ${requirement}`, [app.user, password]);
+    step(`user ${app.user}: created, REQUIRE ${requirement}`);
   } catch (error) {
     // ER_CANNOT_USER (1396): the user exists already.
     if (error?.errno !== 1396) throw error;
     if (!replace) stop(`user ${app.user} exists already: nothing changed (pass --new-password to replace its password).`);
-    await conn.query("ALTER USER ?@'%' IDENTIFIED BY ? REQUIRE SSL", [app.user, password]);
-    step(`user ${app.user}: existed; password replaced, REQUIRE SSL`);
+    await conn.query(`ALTER USER ?@'%' IDENTIFIED BY ? REQUIRE ${requirement}`, [app.user, password]);
+    step(`user ${app.user}: existed; password replaced, REQUIRE ${requirement}`);
   }
   savePassword();
   step(`${target}: DB_PASSWORD written (owner-only file; not shown)`);
@@ -130,12 +169,27 @@ try {
 }
 await conn.end().catch(() => {});
 
+// A proxy in front of the server (MariaDB Cloud's serverless tier) keeps its own copy of the accounts and takes a
+// changed password up after a while: "access denied" is retried for up to about 90 s, any other refusal is not.
+const signIn = async () => {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await connect({ ...app, password }, app.database);
+    } catch (error) {
+      if (error?.errno !== 1045 || attempt === 7) throw error;
+      if (attempt === 1) step("the new password is not taken up yet (a proxy's copy of the accounts): retrying every 15 s");
+      await new Promise((resolve) => setTimeout(resolve, 15_000));
+    }
+  }
+};
 try {
-  const check = await connect({ ...app, password }, app.database);
+  const check = await signIn();
+  const transport = transportOf(check, app);
   const [[row]] = await check.query("SELECT CURRENT_USER() AS who, DATABASE() AS db");
   const [[tls]] = await check.query("SHOW SESSION STATUS LIKE 'Ssl_version'");
   await check.end();
-  step(`signed in as ${String(row.who).split("@")[0]} to ${row.db} over ${tls?.Value || "no TLS"}`);
+  if (!transport.ok) stop(`the new user signed in, but not over verified TLS: ${transport.detail}.`);
+  step(`signed in as ${String(row.who).split("@")[0]} to ${row.db} over ${transport.detail} (the server sees ${tls?.Value || "no TLS: the proxy's hop"})`);
 } catch (error) {
   stop(`the new user could not sign in: ${why(error)}.`);
 }
