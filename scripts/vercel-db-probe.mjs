@@ -410,7 +410,13 @@ try {
 } catch (error) {
   fail("probe", `stopped at ${stage}: ${told(error)}`);
 } finally {
-  for (const table of [child, parent]) await a.query(`DROP TABLE IF EXISTS \`${table}\``).catch(() => {});
+  // The clean-up on a fresh connection: the probe's own may be the one that failed (a table left behind makes the
+  // first migration ask for a backup). Whatever remains is a FAIL that says so.
+  const cleaner = await open().catch(() => null);
+  for (const table of [child, parent]) await (cleaner ?? a).query(`DROP TABLE IF EXISTS \`${table}\``).catch(() => {});
+  const left = cleaner ? Number(await value(cleaner, "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN (?, ?)", [child, parent]).catch(() => -1)) : -1;
+  if (left !== 0) fail("clean-up", `${left > 0 ? `${left} probe table(s)` : "the probe's tables may be"} left (rawasy_probe_${suffix}_*): drop them before migrating`);
+  await cleaner?.end().catch(() => {});
   await a.end().catch(() => {});
   await b.end().catch(() => {});
   await Promise.all(pools.map((p) => p.end().catch(() => {})));
