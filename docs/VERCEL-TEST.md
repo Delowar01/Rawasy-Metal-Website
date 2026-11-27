@@ -80,9 +80,6 @@ Then, in order:
    - Add `--set-database-default` only if the probe warned about the database default.
 3. `node --env-file=.env.vtest scripts/media-import-release.mjs` registers 143 release files; the 13 held-back ones are
    registered as restricted.
-4. `node --env-file=.env.vtest scripts/admin-bootstrap.mjs --email <owner email> --name "<name>"`
-   - It prints the Owner's set-up link.
-   - Open the link after step 3 of the Vercel project, below.
 
 ## 3. The Vercel project
 
@@ -128,7 +125,11 @@ npx vercel@65.15.0 alias set <deployment address> <alias>.vercel.app
   - the 13 held-back addresses (`node scripts/vercel-withhold.mjs --list`) answer 404;
   - the public pages are the approved site in EN / AR, light / dark;
   - the quote form only prepares an email or a WhatsApp message.
-- **The Owner** opens the set-up link and sets up two-factor authentication. Then, from the computer:
+- **The Owner**, once the alias answers:
+  - run `node --env-file=.env.vtest scripts/admin-bootstrap.mjs --email <owner email> --name "<name>"`. It prints a
+    one-time set-up link, valid for 30 minutes; `--reset` issues a new one;
+  - open the link, choose a password and set up two-factor authentication.
+  Then, from the computer:
   `node --env-file=.env.vtest scripts/content-import.mjs --owner=<owner email>`
   - The legal pages stay unpublished without `--legal-reviewer`.
 - **In the admin:**
