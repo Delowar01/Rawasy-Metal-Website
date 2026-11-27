@@ -19,7 +19,8 @@ sets it, so its configuration and output are unchanged.
 | C3 | Verified TLS to the database (`DB_SSL=require`, `DB_SSL_CA`). The chain is checked, the certificate must name `DB_HOST`, and TLS 1.2 or later is required. On Vercel the database is refused without it | `src/server/config/env.ts`, `src/server/db/pool.ts`, `scripts/db-migrate.mjs` |
 | C4 | `X-Robots-Tag: noindex, nofollow` on every answer. A database-content build is refused on Vercel | `vercel.json`, `next.config.ts` |
 | C5 | Media storage is off on Vercel, whatever `RAWASY_DATA_DIR` says. Uploads answer "Media storage is not configured on this server"; release photos show as before | `src/server/media/storage.ts` |
-| — | The test database's set-up (its database and least-privilege user) and a probe, run before anything is migrated | `scripts/vercel-db-setup.mjs`, `scripts/vercel-db-probe.mjs` |
+| — | The test database's set-up (its database and least-privilege user) and a probe, run before anything is migrated. What they share: a password that meets the server's own policy by construction, and the transport checks of the Owner's decision D-2 (below) | `scripts/vercel-db-setup.mjs`, `scripts/vercel-db-probe.mjs`, `scripts/vercel-db-lib.mjs` |
+| D-3 | MariaDB 12.x (MariaDB Cloud runs 12.3.3) behaves as the 11.4 the app is tested on: every connection sets `utf8mb4_unicode_520_ci` (the provider's proxy drops the handshake's collation) and turns `innodb_snapshot_isolation` off (12.x's default makes a locking read after another commit fail with error 1020, which the app does not retry); the pool closes idle connections after 15 s (the server's `wait_timeout` is 30 s). Not keyed on `VERCEL`: on 11.4 these change nothing | `src/server/db/pool.ts` |
 | — | Backups refuse a TLS database; they are not part of this test | `scripts/backup.mjs` |
 
 ## Never
@@ -63,7 +64,10 @@ Use a new MariaDB server that holds nothing else, never Namecheap's or the VPS's
 
 1. MariaDB Cloud's free serverless database: **AWS, us-east-2 (Ohio)**, beside the functions. `vercel.json` runs them
    in `cle1` (Cleveland, AWS us-east-2).
-2. Allow your computer's address in its firewall for the set-up.
+2. Allow your computer's address in its firewall for the set-up. A network on IPv6 with NAT64 reaches it from two
+   addresses (the IPv4 one and the NAT64 one): allow both, or run the commands below with
+   `NODE_OPTIONS=--network-family-autoselection-attempt-timeout=5000`, so that Node waits for the allowed path instead
+   of giving up after 250 ms and timing out on the other.
 3. From its Connect window, note:
    - the host name and port;
    - the administrator's user name and password;
@@ -78,10 +82,14 @@ You need Node.js 22.22 and Git.
 1. **A copy of the branch that is not a Git repository.** Do this in a folder that is not inside a Git repository:
 
    ```
-   git clone --depth 1 --branch vercel-test https://github.com/Delowar01/Rawasy-Metal-Website.git rawasy-vtest
+   git -c core.autocrlf=false clone --depth 1 --branch vercel-test https://github.com/Delowar01/Rawasy-Metal-Website.git rawasy-vtest
    cd rawasy-vtest
    git rev-parse HEAD > DEPLOYED_COMMIT
    ```
+
+   `core.autocrlf=false` keeps every file byte for byte as committed. Git for Windows otherwise writes CRLF line
+   endings, and the migration runner records each SQL file's SHA-256: a CRLF copy would record other hashes than every
+   later checkout, which then refuses the history (exit 3).
 
    Then delete the `.git` folder: `rm -rf .git` on macOS / Linux, `Remove-Item -Recurse -Force .git` in PowerShell.
    Check it worked: `git rev-parse --is-inside-work-tree` must fail. Then run `npm ci`.
@@ -101,7 +109,7 @@ You need Node.js 22.22 and Git.
 
    Add a new key without showing it:
    `node -e "require('fs').appendFileSync('.env.vtest', 'AUTH_ENCRYPTION_KEY=' + require('crypto').randomBytes(32).toString('base64') + '\n')"`
-3. **`.env.vtest-admin`**, the administrator account, deleted after step 4 of this list:
+3. **`.env.vtest-admin`**, the administrator account, deleted after the last command of step 4:
 
    ```
    DB_ADMIN_USER=<the administrator's user name>
@@ -110,18 +118,32 @@ You need Node.js 22.22 and Git.
 
 4. Run these commands, in order, in a **new terminal where no `DB_*` variable is set**: `node --env-file` never
    overrides a variable the terminal already has. The set-up script refuses if one differs from `.env.vtest`.
-   1. `node --env-file=.env.vtest --env-file=.env.vtest-admin scripts/vercel-db-setup.mjs --write-password=.env.vtest`
-      - It creates the database and `rawasy_vt` (`REQUIRE SSL`, rights on that database only).
-      - It writes the new password into `.env.vtest`, without showing it, and signs in as the user to prove it.
+   1. `node --env-file=.env.vtest --env-file=.env.vtest-admin scripts/vercel-db-setup.mjs --write-password=.env.vtest --tls-ends-at-proxy`
+      - It creates the database and `rawasy_vt` (rights on that database only) with a password that meets the
+        server's `simple_password_check` settings by construction (D-3).
+      - `--tls-ends-at-proxy` is for **MariaDB Cloud's serverless tier only** (the Owner's decision D-1). Its endpoint
+        is a proxy that ends TLS, so the server sees every session as plain and a `REQUIRE SSL` account can never sign
+        in. With the option the account is `REQUIRE NONE`, but only after two checks, before anything changes: the
+        server must see this verified TLS connection as plain, and the endpoint must admit no plain-text sign-in (a
+        throwaway account with no rights is created, signs in over TLS, is refused without it, and is dropped). On any
+        other server leave the option out: the account is `REQUIRE SSL`, and the option refuses where the server sees TLS.
+        The client's verified TLS (C3) is required either way.
+      - It writes the new password into `.env.vtest`, without showing it, and signs in as the user to prove it. The
+        proxy takes a changed password up after a while: the sign-in is retried for up to about 90 s.
+      - `--new-password` replaces the password of an existing user; then replace `DB_PASSWORD` on Vercel too (§3).
       - If the provider refuses a step, it says which one; tell the engineer.
-   2. Delete `.env.vtest-admin`.
-   3. `node --env-file=.env.vtest scripts/vercel-db-probe.mjs`
-      - No line may say FAIL; send the output to the engineer (it holds no secret).
+   2. `node --env-file=.env.vtest --env-file=.env.vtest-admin scripts/vercel-db-probe.mjs`
+      - No line may say FAIL; send the output to the engineer (it holds no secret). It takes about three minutes.
+      - It signs in as `rawasy_vt`; the administrator's settings are used only for its plain-text check (D-2: a
+        throwaway account, dropped at once). Without them that line is a WARN.
+      - On MariaDB Cloud two WARNs are expected: `server` (12.3, corrected by D-3) and `TLS (server view)` (the server
+        sees the proxy, not TLS — given only when every transport check passed, otherwise it is a FAIL).
       - It creates and drops two tables named `rawasy_probe_<random>`.
-   4. `node --env-file=.env.vtest scripts/db-migrate.mjs up`. An empty database needs no backup file. Add
+   3. `node --env-file=.env.vtest scripts/db-migrate.mjs up`. An empty database needs no backup file. Add
       `--set-database-default` only if the probe warned about the database default.
-   5. `node --env-file=.env.vtest scripts/media-import-release.mjs`. It registers the 143 release files; the 13
+   4. `node --env-file=.env.vtest scripts/media-import-release.mjs`. It registers the 143 release files; the 13
       held-back ones are registered as restricted.
+   5. Delete `.env.vtest-admin`.
 
 ## 3. The remaining Vercel variables (from the same folder)
 
@@ -141,6 +163,37 @@ You need Node.js 22.22 and Git.
    (the variable holds the PEM text).
    In PowerShell, read each value with `Select-String` and pipe it the same way. Or paste the two secrets in the
    dashboard (Settings → Environment Variables, Preview, **Sensitive**).
+   After a new password (`--new-password`), replace it: the same pipe into
+   `npx vercel@65.15.0 env add DB_PASSWORD --environment preview --sensitive --force --yes --scope rawasy-metal`.
+
+## 3A. Network access for the deployment (the Owner's decision D-4: prepared, NOT authorized)
+
+Vercel's functions reach the database from changing AWS addresses; the database admits only the addresses in its
+firewall (today the Owner's computer). Vercel's fixed addresses (Static IPs) cost $100 per project per month and Secure
+Compute is Enterprise-only, so the free way is to open the firewall to every address for the test, and only for the
+test. **Do none of this without the Owner's written approval, given together with the deployment approval and a time
+window.**
+
+Before opening:
+1. The checks of §2 passed (no FAIL), the Preview variables are verified (§3), and the deployment is approved (§4).
+2. **The administrator account**: in MariaDB Cloud's dashboard, give the administrator a new password just before
+   opening; keep it nowhere on the computer (`.env.vtest-admin` is deleted) and never in Vercel. The app never uses it.
+3. **The app account** stays as it is: rights on `rawasy_vtest` only, a 32-character random password, and the endpoint
+   admits no plain-text sign-in (the probe's `plain text` line). The client refuses anything but verified TLS 1.2+.
+4. Note the firewall's current entries (a screenshot), so that they can be put back exactly.
+
+Open, test, close — in one sitting, at most two hours:
+1. Add `0.0.0.0/0` to the firewall and note the time.
+2. Deploy (§4) and run the smoke checks (§5).
+3. **Remove `0.0.0.0/0` as soon as the checks are done**, and note the time. Leave only the entries noted before.
+4. Prove it is closed: from the computer, `node --env-file=.env.vtest scripts/vercel-db-probe.mjs` still connects
+   (the computer's address is still allowed); from the deployment, the admin's sign-in page now reports that the
+   database is unavailable (Vercel's addresses are refused again).
+5. Give the administrator another new password in the dashboard, and look at the dashboard's connection history for
+   anything that was not the test.
+
+Stop at once and close the firewall if anything unexpected shows: connections nobody made, errors naming another
+account, or a check that fails.
 
 ## 4. Deploy (only with the Owner's approval)
 
@@ -177,6 +230,6 @@ npx vercel@65.15.0 alias set <the deployment address it prints> rawasy-vtest-raw
 ## 6. Teardown
 
 1. Delete the Vercel project.
-2. Delete the database server.
+2. Close the database firewall if it was opened (§3A), then delete the database server.
 3. Discard the test key, `.env.vtest` and the folder.
 4. End the Pro trial, or downgrade.
