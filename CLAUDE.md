@@ -10,11 +10,15 @@
   something failed or was skipped), items needing RAWASY's confirmation, known limitations, how to
   run, and next steps.
 - Also save the report as `docs/reports/YYYY-MM-DD-<topic>.md`, then commit and push it with the work.
-- Latest report: `docs/reports/2026-11-16-admin-a9-f1-correction-hosting-preflight.md` (Admin / CMS program, A9 F-1
+- Latest report: `docs/reports/2026-11-27-vercel-test-deployment-assessment.md` (a temporary Vercel test deployment,
+  read-only assessment: the static site + the Admin / CMS feasible with Vercel-only changes C1–C5; the database-backed
+  public site not as built; Next.js 16.4.1's 7 new moderate advisories; decisions V1–V6; nothing created or deployed)
+  (earlier: `2026-11-16-admin-a9-phase-a-hosting-assessment.md` (the phase A evidence log, in progress: A14 done, P-1),
+  `2026-11-16-admin-a9-f1-correction-hosting-preflight.md` (Admin / CMS program, A9 F-1
   correction and Namecheap preflight assistance — a fixed page that is not live gets the localized 404 in database
   releases, the static release byte-identical; the read-only phase A checklist `A9-STAGING-PACKAGE.md` §1A; H1–H14 still
-  UNVERIFIED pending the account's evidence; staging NOT yet authorizable, phase A is; production BLOCKED)
-  (earlier: `2026-11-16-admin-a9-staging-preflight.md` (A9 acceptance and Namecheap staging preflight, read-only — H1–H14
+  UNVERIFIED pending the account's evidence; staging NOT yet authorizable, phase A is; production BLOCKED),
+  `2026-11-16-admin-a9-staging-preflight.md` (A9 acceptance and Namecheap staging preflight, read-only — H1–H14
   all UNVERIFIED, the proposed staging configuration, the Owner decisions D1–D8, the 13-item staging GO/NO-GO, the legal
   pages unpublished rehearsed locally; finding F-1),
   `2026-11-15-admin-a9-final-acceptance-staging-readiness.md` (Admin / CMS program, A9 final
@@ -527,6 +531,16 @@
   earlier static Next.js export (Nov 2025), not this repository's release. Still not authorized: any hosting, DNS, SSL
   or security change, creating an app or database, a deployment, merging into `main`, and phase B without the Owner's
   separate written authorization.
+  **A temporary Vercel test deployment is assessed — read-only, nothing created** (the user's "VERCEL TEST DEPLOYMENT
+  PREPARATION" brief; report `2026-11-27-vercel-test-deployment-assessment.md`). Feasible: the static release + the full
+  Admin / CMS on a separate MariaDB test database, with changes on a `vercel-test` branch only (designed, not created —
+  waits for the Owner's V1–V6 and approval): C1 the 13 held-back files excluded (`.vercelignore` + a build step that
+  fails if one remains), C2 `sharp` traced into the admin functions, C3 `DB_SSL` / `DB_SSL_CA` for TLS to the database,
+  C4 `X-Robots-Tag: noindex, nofollow` and a database-content build refused on Vercel, C5 uploads off
+  (`RAWASY_DATA_DIR` unset). Not as built: the database-backed public site (see the Vercel gotchas). Deploy by CLI
+  from a clean clone, no Git connection, preview only, Vercel Authentication, no custom domain, toolbar off. The
+  account is on Hobby with a Pro trial available. **Next.js 16.4.1 has 7 new moderate advisories** (fixed in 16.4.6;
+  production audit 1): the patch is the Owner's decision V6, not done.
   **Recorded for later, not done in A5** (the A5 brief): A9 must decouple public uploaded-media delivery (`/media/u/**`)
   from `ADMIN_ENABLED` before public content uses it — the gate is unchanged; the Owner-approved fix for the
   reduced-motion press is `scale: none` for pressed `.btn` in the reduced-motion rule — the public stylesheet is frozen
@@ -3222,3 +3236,14 @@ geometry (`src/components/home/hero/plate-geometry.ts`), the signature geometry
   is no `dig`: query `https://dns.google/resolve?name=<name>&type=<type>`. The proxy relays HTTPS tunnels only, so a
   plain-HTTP check needs `curl -p -x "$HTTPS_PROXY" http://…`. The live domain's certificate does not match its name
   (phase A P-1): read it with `openssl s_client -proxy <host:port> -servername <name>`, never with `curl -k`.
+- **Vercel** (measured with `vercel build` locally, CLI 65.15.0; report `2026-11-27-vercel-test-deployment-assessment.md`):
+  the launcher embeds the build's configuration and never evaluates `next.config.ts`, so `markPageCacheConfigured()`
+  never runs there and a database-content release answers 500 on every public page (the A9 guard); its pages are also
+  `Prerender` routes in Vercel's own page cache (1 s expiry), which `cacheHandler` does not control, so A9's fail-closed
+  rule cannot hold there as built. Vercel serves all of `public/` (the 13 held-back files included) and traces only what
+  the bundler sees: `sharp` (loaded with `turbopackIgnore`) is in no function. Vercel overwrites `x-forwarded-for` with
+  the visitor's address (`TRUSTED_PROXY_HOPS=1`). `vercel build` needs only `.vercel/project.json` with placeholder ids
+  and `"settings": {"framework": "nextjs"}`; it contacts no Vercel API.
+- Next.js 16.4 checks npm's advisory database during `next build` and, when it detects an automated agent, stops the
+  first build after a new advisory with `SecurityFatalError` and an upgrade recommendation ("retry the same command to
+  continue"); the retry builds. Never upgrade on that prompt: a version change is the Owner's decision.
