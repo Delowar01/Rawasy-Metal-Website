@@ -23,6 +23,24 @@ const { builtSource, contentSourceFor, markPageCacheConfigured } = require("./sr
 };
 
 /**
+ * Vercel test deployments (the vercel-test branch only; Vercel sets VERCEL in its builds and functions, a Namecheap build
+ * never does, so its configuration is unchanged):
+ * - a database-content release is refused at build. On Vercel this file is never evaluated at run time (the launcher
+ *   embeds the configuration), so the fail-closed page cache's mark is never set and every page would answer 500, and
+ *   Vercel's own page cache would sit in front of it. A Vercel-specific A9 cache is out of scope (the Owner's V1);
+ * - sharp, which A4 loads at run time outside the bundler, is traced into the admin's pages and API routes with its
+ *   Linux x64 (glibc) packages, so the file tracer that builds Vercel's functions ships it.
+ */
+const ON_VERCEL = Boolean(process.env.VERCEL);
+const SHARP_FILES = [
+  "./node_modules/sharp/**/*",
+  "./node_modules/@img/colour/**/*",
+  "./node_modules/@img/sharp-linux-x64/**/*",
+  "./node_modules/@img/sharp-libvips-linux-x64/**/*",
+  "./node_modules/detect-libc/**/*",
+];
+
+/**
  * The content source (A9.4, A1-MIGRATION-PLAN §9): fixed into a release when it is built. `static` (the default, and the
  * rollback) renders `src/content/*` as before A9. `database` resolves `@/content/load` to the live loader
  * (src/content/live/load.ts): the same modules filled from the published documents, rendered per request, kept by the
@@ -33,6 +51,9 @@ const { builtSource, contentSourceFor, markPageCacheConfigured } = require("./sr
 export default function nextConfig(phase: string): NextConfig {
   // Next.js compiles this file as `<app folder>/next.config.compiled.js`, so `__dirname` is the app's folder.
   const DATABASE_CONTENT = contentSourceFor(phase, process.env.CONTENT_SOURCE, () => builtSource(join(__dirname, ".next"))) === "database";
+  if (ON_VERCEL && DATABASE_CONTENT && phase === "phase-production-build") {
+    throw new Error("A database-content release cannot be built for Vercel: build the static release (leave CONTENT_SOURCE unset).");
+  }
   // Needed when building (Next.js writes NEXT_PUBLIC_* into the bundles then), not when a server starts.
   if (DATABASE_CONTENT && phase === "phase-production-build" && !process.env.NEXT_PUBLIC_SITE_URL) throw new Error("A database-content build needs NEXT_PUBLIC_SITE_URL.");
   // This process's pages are kept by the fail-closed cache: the live loader requires the mark.
@@ -55,6 +76,7 @@ const config = (DATABASE_CONTENT: boolean): NextConfig => ({
     : {}),
   // The admin's MariaDB driver stays a Node.js dependency (not bundled); @node-rs/argon2 is external by default.
   serverExternalPackages: ["mysql2"],
+  ...(ON_VERCEL ? { outputFileTracingIncludes: { "/admin": SHARP_FILES, "/admin/**": SHARP_FILES, "/api/admin/**": SHARP_FILES } } : {}),
   async headers() {
     const api = ["/api/admin/:path*", "/api/internal/:path*"].map((source) => ({ source, headers: API_HEADERS }));
     if (!DATABASE_CONTENT) return api;

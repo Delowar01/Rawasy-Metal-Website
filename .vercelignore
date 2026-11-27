@@ -1,0 +1,40 @@
+# Vercel test deployments only (the vercel-test branch): what `vercel deploy` uploads from this folder. Vercel does not
+# read .gitignore, so this file is an allowlist: everything is left out except what the build and its functions need.
+# Never uploaded: .env files, keys and certificates, docs, tests, local tools, the Git history, and the held-back
+# release files below (scripts/vercel-withhold.mjs computes the same list and fails the build if one is present).
+/*
+!/src
+!/public
+!/scripts
+/scripts/*
+!/scripts/vercel-withhold.mjs
+!/package.json
+!/package-lock.json
+!/next.config.ts
+!/tsconfig.json
+!/postcss.config.mjs
+!/vercel.json
+!/.nvmrc
+
+# Anywhere, inside the folders above too.
+.env*
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+
+# The held-back release files (node scripts/vercel-withhold.mjs --list).
+/public/media/projects/billboard-structure-1.webp
+/public/media/projects/canopy-tree-1.webp
+/public/media/projects/laser-cut-bench-1.webp
+/public/media/projects/lattice-cubes-1.webp
+/public/media/projects/litter-bins-1.webp
+/public/media/projects/litter-bins-2.webp
+/public/media/projects/litter-bins-3.webp
+/public/media/projects/seed-sculpture-1.webp
+/public/media/projects/stainless-landmark-1.webp
+/public/media/projects/wheat-monument-1.webp
+/public/media/services/engraving-nameplates.webp
+/public/media/services/engraving-rotary.webp
+/public/media/services/engraving-wood.webp
