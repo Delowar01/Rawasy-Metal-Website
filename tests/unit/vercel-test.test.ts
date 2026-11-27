@@ -81,7 +81,7 @@ describe("the test database's set-up (scripts/vercel-db-setup.mjs)", () => {
   const run = (args: string[], env: Record<string, string>) => {
     try {
       execFileSync(process.execPath, [join(ROOT, "scripts/vercel-db-setup.mjs"), ...args], {
-        env: { PATH: process.env.PATH ?? "", ...env } as NodeJS.ProcessEnv,
+        env: { NODE_ENV: "test", PATH: process.env.PATH ?? "", ...env },
         stdio: ["ignore", "pipe", "pipe"],
       });
       return { status: 0, stderr: "" };
