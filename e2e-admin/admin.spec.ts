@@ -4,6 +4,7 @@
  * second factor and recovery codes, sessions, invitations and activation, role enforcement, disabling, step-up,
  * cross-origin and anonymous mutations, keyboard use, the responsive shell and an axe audit. No real credential is used.
  */
+import { lookup } from "node:dns/promises";
 import { expect, request as apiRequest, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
 import {
   ageAuthentication,
@@ -1221,8 +1222,12 @@ test.describe("accessibility and layout", () => {
   });
 });
 
-test("the run used only the local test database", () => {
+test("the run used only the local test database", async () => {
   const state = run();
   expect(state.database).toMatch(/^rawasy_e2e_[0-9a-f]{8}$/);
-  expect(process.env.TEST_DB_HOST ?? "127.0.0.1").toMatch(/^(127\.0\.0\.1|localhost)$/);
+  const host = process.env.TEST_DB_HOST ?? "127.0.0.1";
+  // vercel-test branch: the TLS run names the local server by its certificate's name under the reserved .test domain,
+  // which must resolve to this machine.
+  if (process.env.TEST_DB_SSL_CA && host.endsWith(".test")) expect((await lookup(host)).address).toMatch(/^(127\.0\.0\.1|::1)$/);
+  else expect(host).toMatch(/^(127\.0\.0\.1|localhost)$/);
 });

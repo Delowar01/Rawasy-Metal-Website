@@ -10,7 +10,7 @@
  */
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -28,7 +28,11 @@ const database = `rawasy_e2e_${randomBytes(4).toString("hex")}`;
 const mailDir = mkdtempSync(join(tmpdir(), "rawasy-admin-e2e-mail-"));
 const dataDir = mkdtempSync(join(tmpdir(), "rawasy-admin-e2e-data-"));
 const authKey = randomBytes(32).toString("base64");
+// vercel-test branch: TEST_DB_SSL_CA (a PEM file) runs the suite over the app's verified TLS (DB_SSL=require), as on Vercel.
+const TLS_CA = process.env.TEST_DB_SSL_CA ? readFileSync(process.env.TEST_DB_SSL_CA, "utf8") : null;
+const harnessTls = TLS_CA ? { ssl: { ca: TLS_CA, rejectUnauthorized: true, verifyIdentity: true, minVersion: "TLSv1.2" } } : {};
 const env = {
+  ...(TLS_CA ? { DB_SSL: "require", DB_SSL_CA: process.env.TEST_DB_SSL_CA } : {}),
   PATH: process.env.PATH,
   HOME: process.env.HOME,
   NODE_ENV: "production",
@@ -50,7 +54,7 @@ const env = {
 };
 
 const mysql = await import("mysql2/promise");
-const admin = await mysql.createConnection({ host: TEST_DB_HOST, port: Number(TEST_DB_PORT), user: TEST_DB_USER, password: TEST_DB_PASSWORD });
+const admin = await mysql.createConnection({ host: TEST_DB_HOST, port: Number(TEST_DB_PORT), user: TEST_DB_USER, password: TEST_DB_PASSWORD, ...harnessTls });
 await admin.query(`CREATE DATABASE \`${database}\``);
 await admin.end();
 
@@ -69,7 +73,7 @@ async function stop() {
   stopping = true;
   server.kill("SIGTERM");
   try {
-    const c = await mysql.createConnection({ host: TEST_DB_HOST, port: Number(TEST_DB_PORT), user: TEST_DB_USER, password: TEST_DB_PASSWORD });
+    const c = await mysql.createConnection({ host: TEST_DB_HOST, port: Number(TEST_DB_PORT), user: TEST_DB_USER, password: TEST_DB_PASSWORD, ...harnessTls });
     await c.query(`DROP DATABASE IF EXISTS \`${database}\``);
     await c.end();
   } catch {

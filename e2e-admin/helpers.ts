@@ -36,6 +36,8 @@ export function cliEnv(): NodeJS.ProcessEnv {
     ADMIN_BASE_URL: `http://localhost:${s.port}`,
     MAIL_TRANSPORT: "sink",
     MAIL_SINK_DIR: s.mailDir,
+    // vercel-test branch: the TLS run (e2e-admin/server.mjs, TEST_DB_SSL_CA).
+    ...(process.env.TEST_DB_SSL_CA ? { DB_SSL: "require", DB_SSL_CA: process.env.TEST_DB_SSL_CA } : {}),
   };
 }
 
@@ -54,6 +56,7 @@ export async function queryTestDb<T = Record<string, unknown>>(sql: string, para
     user: env.DB_USER,
     password: env.DB_PASSWORD,
     database: env.DB_NAME,
+    ...(env.DB_SSL_CA ? { ssl: { ca: readFileSync(env.DB_SSL_CA, "utf8"), rejectUnauthorized: true, verifyIdentity: true, minVersion: "TLSv1.2" } } : {}),
   });
   try {
     const [rows] = await connection.query(sql, params);

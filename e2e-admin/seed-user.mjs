@@ -28,7 +28,7 @@ if (!values.email || !values.name || !values.roles || password.length < 12) {
 
 const { createConnection } = await import("mysql2/promise");
 const { readDbConfig, readKeyRing } = await import("../src/server/config/env.ts");
-const { CONNECTION_CHARSET, CONNECTION_SETUP } = await import("../src/server/db/pool.ts");
+const { CONNECTION_CHARSET, CONNECTION_SETUP, tlsOptions } = await import("../src/server/db/pool.ts");
 const { normalizeEmail } = await import("../src/server/auth/accounts.ts");
 const { createPasswordHasher } = await import("../src/server/security/password.ts");
 const { encryptSecret } = await import("../src/server/security/encryption.ts");
@@ -40,6 +40,7 @@ const connection = await createConnection({
   host: config.socketPath ? undefined : config.host,
   port: config.socketPath ? undefined : config.port,
   socketPath: config.socketPath,
+  ...(config.tls ? { ssl: tlsOptions(config) } : {}),
   user: config.user,
   password: config.password,
   database: config.database,
