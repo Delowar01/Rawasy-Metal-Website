@@ -11,7 +11,7 @@ import { dirname, join, resolve } from "node:path";
 import { describe, test } from "node:test";
 import ignore from "ignore";
 import { ConfigError, readDbConfig } from "../../src/server/config/env.ts";
-import { poolOptions } from "../../src/server/db/pool.ts";
+import { CONNECTION_SETUP, POOL_IDLE_TIMEOUT_MS, poolOptions, tlsOptions } from "../../src/server/db/pool.ts";
 import { dataDirFrom, StorageConfigError } from "../../src/server/media/storage.ts";
 import { heldBackMedia } from "../../src/server/migration/importer.ts";
 import { staticContentSet } from "../../src/content/static-set.ts";
@@ -20,6 +20,16 @@ const ROOT = resolve(import.meta.dirname, "../..");
 const { heldBackFiles, withhold } = (await import("../../scripts/vercel-withhold.mjs")) as {
   heldBackFiles: (root?: string) => Promise<string[]>;
   withhold: (root?: string, tree?: string) => Promise<{ files: string[]; removed: string[] }>;
+};
+type Policy = { minimalLength: number; digits: number; lettersSameCase: number; otherCharacters: number };
+const dbLib = (await import("../../scripts/vercel-db-lib.mjs")) as {
+  DEFAULT_POLICY: Policy;
+  newDbPassword: (policy?: Partial<Policy>, length?: number) => string;
+  meetsDbPasswordPolicy: (password: string, policy?: Partial<Policy>) => boolean;
+  passwordPolicyFrom: (rows: { Variable_name: string; Value: string }[]) => Policy;
+  strippingRefused: (ssl: unknown) => Promise<{ ok: boolean; detail: string }>;
+  tlsRefusal: (error: unknown) => { kind: string; label: string } | null;
+  otherAuthority: () => { pem: string; name: string };
 };
 
 const PEM = "-----BEGIN CERTIFICATE-----\nMIIBszCCAVmgAwIBAgIUTESTONLYTESTONLYTESTONLYTESTONLYwCgYIKoZIzj0EAwIw\n-----END CERTIFICATE-----\n";
@@ -100,6 +110,8 @@ describe("the test database's set-up (scripts/vercel-db-setup.mjs)", () => {
       const cases: [string[], Record<string, string>, RegExp][] = [
         [[], base, /usage/],
         [[`--write-password=${file}`, "--other"], base, /usage/],
+        // --tls-ends-at-proxy is an option of its own (D-1): it parses, and every other refusal still comes first.
+        [[`--write-password=${file}`, "--tls-ends-at-proxy"], { ...base, DB_SSL: "" }, /DB_SSL=require is required/],
         [[`--write-password=${join(dir, "missing")}`], base, /does not exist/],
         [[`--write-password=${file}`], { ...base, DB_SSL: "" }, /DB_SSL=require is required/],
         [[`--write-password=${file}`], { ...base, DB_ADMIN_PASSWORD: "" }, /DB_ADMIN_USER and DB_ADMIN_PASSWORD/],
@@ -126,12 +138,107 @@ describe("the test database's set-up (scripts/vercel-db-setup.mjs)", () => {
     }
   });
 
-  test("grants exactly the rights the TLS drill proved, REQUIRE SSL, and never prints the password", () => {
+  test("grants exactly the rights the TLS drill proved, REQUIRE SSL unless D-1's checks pass, and never prints the password", () => {
     const source = readFileSync(join(ROOT, "scripts/vercel-db-setup.mjs"), "utf8");
     assert.match(source, /const GRANTS = "SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX, DROP, REFERENCES";/);
-    assert.match(source, /CREATE USER \?@'%' IDENTIFIED BY \? REQUIRE SSL/);
+    // The account's requirement: SSL by default; NONE only with --tls-ends-at-proxy, from a fixed pair, never from input.
+    assert.match(source, /const requirement = tlsAtProxy \? "NONE" : "SSL";/);
+    assert.match(source, /CREATE USER \?@'%' IDENTIFIED BY \? REQUIRE \$\{requirement\}/);
+    assert.match(source, /ALTER USER \?@'%' IDENTIFIED BY \? REQUIRE \$\{requirement\}/);
+    // D-1's two checks come before any change: the server sees no TLS, and the endpoint admits no plain text.
+    const gate = source.indexOf("if (tlsAtProxy) {");
+    assert.ok(gate > 0 && gate < source.indexOf("CREATE DATABASE"), "the gate runs before the first change");
+    assert.match(source.slice(gate, source.indexOf("CREATE DATABASE")), /SHOW SESSION STATUS LIKE 'Ssl_version'[\s\S]*plaintextAdmission\(conn, app, tlsOptions\(app\)\)[\s\S]*if \(!gate\.ok\)/);
     assert.match(source, /ssl: tlsOptions\(config\)/);
-    assert.doesNotMatch(source, /console\.(log|error)\([^)]*password/);
+    // D-3: the password meets the server's own policy, by construction and checked.
+    assert.match(source, /password = newDbPassword\(policy\);\s*if \(!meetsDbPasswordPolicy\(password, policy\)\)/);
+    assert.doesNotMatch(source, /randomBytes\(24\)/);
+    assert.doesNotMatch(source, /console\.(log|error)\([^)]*password\)/);
+    assert.doesNotMatch(source, /step\([^)]*\$\{password\}/);
+  });
+});
+
+describe("D-3: MariaDB 12.x behaves as the 11.4 the app is tested on", () => {
+  test("every connection sets the tables' collation and turns snapshot isolation off (servers from 11.4.2), and keeps UTC, strict mode and REPEATABLE READ", () => {
+    assert.match(CONNECTION_SETUP, /^SET NAMES utf8mb4 COLLATE utf8mb4_unicode_520_ci, time_zone = '\+00:00', /);
+    assert.match(CONNECTION_SETUP, /SESSION sql_mode = 'STRICT_ALL_TABLES,NO_ZERO_DATE,NO_ZERO_IN_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION'/);
+    assert.match(CONNECTION_SETUP, /SESSION transaction_isolation = 'REPEATABLE-READ'/);
+    // A MariaDB versioned comment: run by 11.4.2 and later (where the variable exists), skipped before.
+    assert.match(CONNECTION_SETUP, /\/\*M!110402 , SESSION innodb_snapshot_isolation = OFF \*\/$/);
+    assert.equal(CONNECTION_SETUP.includes(";"), false, "one statement");
+  });
+
+  test("the pool closes an idle connection well before the server's 30 s wait_timeout", () => {
+    const config = readDbConfig({ ...DB, DB_SSL: "require" });
+    assert.equal(poolOptions(config).idleTimeout, POOL_IDLE_TIMEOUT_MS);
+    // mysql2 sweeps once a second: at most POOL_IDLE_TIMEOUT_MS + 1 s, with room to spare under 30 s.
+    assert.ok(POOL_IDLE_TIMEOUT_MS + 1000 <= 20_000, String(POOL_IDLE_TIMEOUT_MS));
+  });
+
+  test("the test account's password meets the server's policy by construction, whatever that policy asks", () => {
+    const seen = new Set<string>();
+    for (let i = 0; i < 2000; i++) {
+      const password = dbLib.newDbPassword();
+      assert.equal(password.length, 32);
+      assert.match(password, /^[A-Za-z0-9_-]+$/, "base64url only: never quoted in an env file or a shell");
+      assert.ok(dbLib.meetsDbPasswordPolicy(password), password.replace(/./g, "*"));
+      seen.add(password);
+    }
+    assert.equal(seen.size, 2000);
+    const strict = { minimalLength: 40, digits: 3, lettersSameCase: 2, otherCharacters: 2 };
+    for (let i = 0; i < 500; i++) {
+      const password = dbLib.newDbPassword(strict);
+      assert.ok(password.length >= 40 && dbLib.meetsDbPasswordPolicy(password, strict));
+    }
+    // The policy read from the server: the stricter of each value and MariaDB's defaults.
+    assert.deepEqual(dbLib.passwordPolicyFrom([
+      { Variable_name: "simple_password_check_digits", Value: "2" },
+      { Variable_name: "simple_password_check_minimal_length", Value: "4" },
+      { Variable_name: "simple_password_check_other_characters", Value: "1" },
+      { Variable_name: "unrelated", Value: "9" },
+    ]), { minimalLength: 8, digits: 2, lettersSameCase: 1, otherCharacters: 1 });
+    // The check itself refuses each missing class (what base64url alone failed about one run in three).
+    for (const weak of ["abcdefgh1-", "ABCDEFGH1-", "abcdEFGHij-", "abcdEFGH12", "aB1-"]) assert.equal(dbLib.meetsDbPasswordPolicy(weak), false, weak);
+    assert.equal(dbLib.meetsDbPasswordPolicy("abcdEFGH1-"), true);
+  });
+});
+
+describe("D-2: the transport checks (scripts/vercel-db-lib.mjs) that need no server", () => {
+  test("with the app's TLS options the client refuses a server that offers no TLS before sending a byte; offered TLS, it sends the TLS request first", async () => {
+    const config = readDbConfig({ ...DB, DB_SSL: "require" });
+    const result = await dbLib.strippingRefused(tlsOptions(config));
+    assert.equal(result.ok, true, result.detail);
+    assert.match(result.detail, /HANDSHAKE_NO_SSL_SUPPORT, 0 bytes sent/);
+    assert.match(result.detail, /first packet the TLS request, then (a TLS handshake record|nothing)/);
+  });
+
+  test("a refused handshake is told by Node's own error, which mysql2 keeps under HANDSHAKE_SSL_ERROR; the host is never in the answer", () => {
+    const chain = Object.assign(new Error("unable to get local issuer certificate"), { code: "HANDSHAKE_SSL_ERROR" });
+    assert.deepEqual(dbLib.tlsRefusal(chain), { kind: "chain", label: 'the chain is not trusted ("unable to get local issuer certificate")' });
+    const host = Object.assign(new Error("Hostname/IP does not match certificate's altnames: Host: x.invalid. is not in the cert's altnames: DNS:db.example.test"), {
+      code: "HANDSHAKE_SSL_ERROR",
+      reason: "Host: x.invalid. is not in the cert's altnames: DNS:db.example.test",
+    });
+    const told = dbLib.tlsRefusal(host);
+    assert.equal(told?.kind, "host");
+    assert.equal(JSON.stringify(told).includes("db.example.test"), false);
+    assert.equal(dbLib.tlsRefusal(Object.assign(new Error("socket hang up"), { code: "HANDSHAKE_SSL_ERROR" })), null);
+    assert.equal(dbLib.tlsRefusal(Object.assign(new Error("Access denied"), { errno: 1045 })), null);
+  });
+
+  test("the other authority is a public root outside the test database's chain (GlobalSign, GTS)", () => {
+    const other = dbLib.otherAuthority();
+    assert.match(other.pem, /BEGIN CERTIFICATE/);
+    assert.doesNotMatch(other.name, /GlobalSign|GTS|Google/i);
+  });
+
+  test("the probe reports the server's own view as a WARN only when every transport check passed, otherwise a FAIL", () => {
+    const probe = readFileSync(join(ROOT, "scripts/vercel-db-probe.mjs"), "utf8");
+    assert.match(probe, /const allHeld = transport\?\.ok && authority\.ok && host\.ok && stripping\.ok && plain\?\.ok === true;/);
+    assert.match(probe, /else if \(allHeld && proxy\) note\("TLS \(server view\)"/);
+    assert.match(probe, /else fail\("TLS \(server view\)"/);
+    // The app's own pool carries the connection whose transport is checked.
+    assert.match(probe, /const first = await pool\.getConnection\(\);\s*if \(config\.tls\) transport = lib\.transportOf\(first, config\);/);
   });
 });
 
@@ -193,7 +300,7 @@ describe("C1: the held-back release files never reach Vercel", () => {
 
   test("the upload holds the build's sources and public files, never a held-back file, an .env file, a key, docs or tests", async () => {
     for (const file of await heldBackFiles(ROOT)) assert.equal(uploads(file), false, file);
-    for (const path of [".env", ".env.vtest", ".env.vtest-admin", "DEPLOYED_COMMIT", "scripts/vercel-db-setup.mjs", "scripts/vercel-db-probe.mjs", ".env.local", ".env.production", "src/.env", "public/.env", "ca.pem", "src/server/db/ca.pem", "secrets/db.key",
+    for (const path of [".env", ".env.vtest", ".env.vtest-admin", "DEPLOYED_COMMIT", "scripts/vercel-db-setup.mjs", "scripts/vercel-db-probe.mjs", "scripts/vercel-db-lib.mjs", ".env.local", ".env.production", "src/.env", "public/.env", "ca.pem", "src/server/db/ca.pem", "secrets/db.key",
       ".git/config", ".vercel/project.json", "docs/reports/x.md", "docs/admin/A9-STAGING-PACKAGE.md", "tests/unit/x.test.ts", "e2e/site.spec.ts",
       "e2e-admin/server.mjs", "review.playwright.config.ts", "scripts/backup.mjs", "scripts/package-namecheap.mjs", "drizzle/0000_access_control.sql",
       "server.js", "CLAUDE.md", "README.md", "node_modules/next/package.json", ".next/BUILD_ID", "test-results/x", "rawasy-app.tar.gz"]) {
