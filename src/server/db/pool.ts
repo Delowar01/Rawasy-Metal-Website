@@ -7,6 +7,8 @@
  *   before its first query. The level is set, not assumed from the server (A2 Correction 1, fifth review): a request
  *   reads its session, roles and second factor in one transaction as one snapshot (`readSessionState`), which READ
  *   COMMITTED — a server default some hosts use — would silently split into separate reads.
+ * - vercel-test branch (the Owner's decision D-3, MariaDB 12.3): the same statement sets the connection collation and
+ *   turns snapshot isolation off, so a 12.x server behaves as the 11.4 the app is built and tested on (below).
  * - Never during `next build`: the build machine has no database, and the public site is static (T1, Option B). Any
  *   attempt throws `BuildPhaseDatabaseError`, so a page that would need the database fails the build loudly.
  * - Errors name a class or code only, never the host, user, database name, SQL or the driver's message.
@@ -16,11 +18,28 @@
 import { createPool, type Pool, type PoolOptions } from "mysql2/promise";
 import { readDbConfig, type DbConfig } from "../config/env.ts";
 
+/**
+ * vercel-test branch (D-3), measured on MariaDB Cloud's 12.3.3:
+ * - `SET NAMES … COLLATE utf8mb4_unicode_520_ci`: the handshake's collation id (246, `CONNECTION_CHARSET`) did not reach
+ *   the server behind the provider's proxy, which gave the connection `utf8mb4_uca1400_ai_ci` (12.x's default). Set
+ *   explicitly, the connection collation is the tables' again, as on 11.4.
+ * - `innodb_snapshot_isolation = OFF`: 12.x turns it on by default (since 11.6.2). A locking read of a row another
+ *   transaction changed after this one's snapshot then fails with ER_CHECKREAD (1020), which `inTransaction` does not
+ *   retry; off, it returns the latest row, as 11.4 does. The variable exists from 11.4.2 on (off there), so it is set
+ *   inside a MariaDB versioned comment that servers before 11.4.2 skip.
+ */
 export const CONNECTION_SETUP =
-  "SET time_zone = '+00:00', SESSION sql_mode = 'STRICT_ALL_TABLES,NO_ZERO_DATE,NO_ZERO_IN_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION', SESSION transaction_isolation = 'REPEATABLE-READ'";
+  "SET NAMES utf8mb4 COLLATE utf8mb4_unicode_520_ci, time_zone = '+00:00', SESSION sql_mode = 'STRICT_ALL_TABLES,NO_ZERO_DATE,NO_ZERO_IN_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION', SESSION transaction_isolation = 'REPEATABLE-READ' /*M!110402 , SESSION innodb_snapshot_isolation = OFF */";
 
-/** Connection collation = table collation (mysql2 sends its id, 246, in the handshake). */
+/** Connection collation = table collation (mysql2 sends its id, 246, in the handshake; `CONNECTION_SETUP` sets it too). */
 export const CONNECTION_CHARSET = "utf8mb4_unicode_520_ci";
+
+/**
+ * How long an unused pooled connection is kept (vercel-test branch, D-3). Well below the server's `wait_timeout`
+ * (30 s on MariaDB Cloud's serverless tier): mysql2 checks once a second, so a connection is closed by the pool after
+ * at most 16 s of idleness, never handed out just as the server closes it.
+ */
+export const POOL_IDLE_TIMEOUT_MS = 15_000;
 
 export class BuildPhaseDatabaseError extends Error {
   constructor() {
@@ -56,7 +75,7 @@ export function poolOptions(config: DbConfig): PoolOptions {
     database: config.database,
     connectionLimit: config.poolLimit,
     maxIdle: Math.max(0, config.poolLimit - 1),
-    idleTimeout: 30_000,
+    idleTimeout: POOL_IDLE_TIMEOUT_MS,
     queueLimit: 50,
     waitForConnections: true,
     connectTimeout: 10_000,
