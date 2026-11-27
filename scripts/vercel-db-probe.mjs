@@ -103,6 +103,25 @@ const errno = async (conn, query) => {
     return error?.errno ?? -1;
   }
 };
+// Where the probe is, for a failure that stops it; and an error without a code told by its message, with the host,
+// user and database masked (a driver's message can name them).
+let stage = "server";
+const told = (error) => {
+  const { code, errno: number } = error ?? {};
+  if (code || number) return `${describeDbError(error)}${code && code !== describeDbError(error) ? ` (${code})` : ""}`;
+  const text = String(error?.message ?? error ?? "unknown error");
+  return [config.host, config.user, config.database].filter(Boolean).reduce((s, v) => s.replaceAll(v, "<masked>"), text).slice(0, 160);
+};
+// The provider may end a connection after a while however busy it is (MariaDB Cloud's serverless tier does): the
+// later checks start on fresh connections, set up as the app's are, rather than on ones opened minutes before.
+const reopen = async () => {
+  await a.end().catch(() => {});
+  await b.end().catch(() => {});
+  a = await open();
+  b = await open();
+  await a.query(CONNECTION_SETUP);
+  await b.query(CONNECTION_SETUP);
+};
 const suffix = randomBytes(4).toString("hex");
 const parent = `rawasy_probe_${suffix}_p`;
 const child = `rawasy_probe_${suffix}_c`;
@@ -117,6 +136,7 @@ try {
   else if (major > 10 || (major === 10 && minor >= 11)) note("server", `MariaDB ${version.split("-")[0]} (the app is built and tested on 11.4; D-3 corrects the differences checked below)`);
   else fail("server", `MariaDB ${version.split("-")[0]} (older than 10.11)`);
 
+  stage = "transport";
   // Transport (D-2).
   const ssl = Object.fromEntries((await one(a, "SHOW SESSION STATUS WHERE Variable_name IN ('Ssl_version', 'Ssl_cipher')")).map((r) => [r.Variable_name, r.Value]));
   if (config.tls) {
@@ -141,6 +161,8 @@ try {
     } else {
       note("plain text", "not decided: give the administrator's settings too (--env-file=.env.vtest-admin) for the throwaway-account check; a wrong password is refused over TLS and plain text alike");
     }
+    // The checks above can take a while on a slow link, longer than the server's wait_timeout: fresh connections on.
+    await reopen();
     const proxy = String((await value(a, "SELECT @@GLOBAL.proxy_protocol_networks").catch(() => "")) ?? "");
     const allHeld = transport?.ok && authority.ok && host.ok && stripping.ok && plain?.ok === true;
     if (/^TLSv1\.[23]$/.test(ssl.Ssl_version ?? "")) pass("TLS (server view)", `${ssl.Ssl_version} ${ssl.Ssl_cipher}`);
@@ -150,6 +172,7 @@ try {
     note("TLS", "DB_SSL is not set: this connection is not encrypted (required on Vercel)");
   }
 
+  stage = "least privilege";
   // The account: least privilege.
   const grants = (await one(a, "SHOW GRANTS FOR CURRENT_USER()")).map((r) => String(Object.values(r)[0]));
   const problems = [];
@@ -174,6 +197,7 @@ try {
   if (problems.length) fail("least privilege", problems.join("; "));
   else pass("least privilege", `${expected.join(", ")} on DB_NAME only; refused CREATE DATABASE (${createDb}), the system tables and every other database; the account ${requiresTls ? "requires TLS itself" : "leaves TLS to the endpoint and the client (D-1)"}`);
 
+  stage = "connection setup";
   // The app's connection setup takes effect (D-3 included).
   await a.query(CONNECTION_SETUP);
   await b.query(CONNECTION_SETUP);
@@ -194,6 +218,7 @@ try {
   if (dbDefault?.co === "utf8mb4_unicode_520_ci") pass("database default", `${dbDefault.cs} / ${dbDefault.co}`);
   else note("database default", `${dbDefault?.cs} / ${dbDefault?.co} (run the first migration with --set-database-default)`);
 
+  stage = "privileges";
   // Privileges the migrations need, by doing what they do.
   await a.query(`CREATE TABLE \`${parent}\` (id INT PRIMARY KEY, label VARCHAR(100) NOT NULL, doc JSON NOT NULL CHECK (JSON_VALID(doc)), n INT NOT NULL DEFAULT 0, CONSTRAINT ck_${suffix} CHECK (n >= 0)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_520_ci`);
   await a.query(`CREATE TABLE \`${child}\` (id INT PRIMARY KEY, parent_id INT NOT NULL, CONSTRAINT fk_${suffix} FOREIGN KEY (parent_id) REFERENCES \`${parent}\` (id) ON DELETE CASCADE) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_520_ci`);
@@ -221,6 +246,7 @@ try {
   if (fkHeld) pass("foreign keys", "enforced");
   else fail("foreign keys", "not enforced");
 
+  stage = "locks";
   // Locks and snapshots between two connections (the admin's transactions rely on them).
   await b.query("SET SESSION innodb_lock_wait_timeout = 1");
   await a.query("START TRANSACTION");
@@ -244,6 +270,7 @@ try {
   if (Number(before) === Number(during)) pass("REPEATABLE READ", "a transaction keeps its snapshot");
   else fail("REPEATABLE READ", "a transaction saw another connection's commit");
 
+  stage = "snapshot conflicts";
   // D-3: a consistent read opens the snapshot, another connection commits a change, then a locking read of that row.
   const lockingAfterCommit = async () => {
     await a.query("START TRANSACTION");
@@ -278,6 +305,8 @@ try {
   if (got === 1 && other === 0 && released === 1) pass("named locks", "GET_LOCK is exclusive between connections (the migration lock)");
   else fail("named locks", `GET_LOCK ${got} / ${other}, RELEASE_LOCK ${released}`);
 
+  stage = "concurrent transactions";
+  await reopen();
   // Concurrent transactions through two app pools (two instances), the read-then-lock pattern of the admin's saves.
   await a.execute(`INSERT INTO \`${parent}\` (id, label, doc, n) VALUES (2, 'counter', '{}', 0)`);
   const instances = [appPool(), appPool()];
@@ -296,11 +325,14 @@ try {
       }),
     ),
   );
-  const counted = Number(await value(a, `SELECT n FROM \`${parent}\` WHERE id = 2`));
+  // Read through the pool: on a slow link the transactions can outlast the server's wait_timeout, and a idled meanwhile.
+  const counted = Number(await value(instances[0], `SELECT n FROM \`${parent}\` WHERE id = 2`));
   const failed = Object.entries(failures).map(([k, v]) => `${v} × ${k}`).join(", ");
   if (counted === TRANSACTIONS && !failed) pass("concurrent transactions", `${TRANSACTIONS} read-then-lock transactions through two app pools all committed (${Date.now() - started} ms)`);
   else fail("concurrent transactions", `${counted} of ${TRANSACTIONS} committed${failed ? `; ${failed}` : ""}`);
 
+  stage = "reconnects";
+  await reopen();
   // Reconnects, with the app's pool settings (DB_POOL_LIMIT, POOL_IDLE_TIMEOUT_MS). The server ends a connection by
   // its own idle timeout, shortened for that one session: KILL is no use here — behind MariaDB Cloud's proxy it is
   // answered but ends nothing (and the app never uses it).
@@ -367,6 +399,7 @@ try {
   ].join("; ");
   (reconnected ? pass : fail)("reconnects", reconnects);
 
+  stage = "limits";
   // Limits the deployment must fit (A1: P × L + R ≤ U).
   const limits = (await one(a, "SELECT @@max_connections AS max, @@max_user_connections AS user, @@wait_timeout AS idle, @@max_allowed_packet AS packet"))[0];
   const user = Number(limits.user);
@@ -375,7 +408,7 @@ try {
   else pass("limits", detail);
   if (Number(limits.packet) < 16 * 1048576) note("packet size", "max_allowed_packet under 16 MiB (large layouts and imports)");
 } catch (error) {
-  fail("probe", `${describeDbError(error)}${error?.code ? ` (${error.code})` : ""}`);
+  fail("probe", `stopped at ${stage}: ${told(error)}`);
 } finally {
   for (const table of [child, parent]) await a.query(`DROP TABLE IF EXISTS \`${table}\``).catch(() => {});
   await a.end().catch(() => {});
