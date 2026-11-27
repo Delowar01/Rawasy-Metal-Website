@@ -35,7 +35,7 @@
     "@node-rs/argon2": "2.2.1",
     "drizzle-orm": "0.45.3",
     "mysql2": "3.24.4",
-    "next": "16.4.1",
+    "next": "16.4.5",
     "qrcode-generator": "2.0.4",
     "react": "19.2.8",
     "react-dom": "19.2.8",
