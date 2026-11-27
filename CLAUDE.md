@@ -10,10 +10,13 @@
   something failed or was skipped), items needing RAWASY's confirmation, known limitations, how to
   run, and next steps.
 - Also save the report as `docs/reports/YYYY-MM-DD-<topic>.md`, then commit and push it with the work.
-- Latest report: `docs/reports/2026-11-27-vercel-test-deployment-assessment.md` (a temporary Vercel test deployment,
-  read-only assessment: the static site + the Admin / CMS feasible with Vercel-only changes C1–C5; the database-backed
-  public site not as built; Next.js 16.4.1's 7 new moderate advisories; decisions V1–V6; nothing created or deployed)
-  (earlier: `2026-11-16-admin-a9-phase-a-hosting-assessment.md` (the phase A evidence log, in progress: A14 done, P-1),
+- Latest report: `docs/reports/2026-11-27-v6-security-vercel-test-branch.md` (the Owner's V1–V6: Next.js 16.4.1 →
+  16.4.5 verified and done, `414a856`; the `vercel-test` branch with C1–C5, `b3d5fb6`, verified locally; the MariaDB
+  Cloud free tier conditional on the probe; deployment NO-GO until the account steps and the Owner's approval)
+  (earlier: `2026-11-27-vercel-test-deployment-assessment.md` (a temporary Vercel test deployment, read-only assessment:
+  the static site + the Admin / CMS feasible with Vercel-only changes C1–C5; the database-backed public site not as
+  built; Next.js 16.4.1's 7 new moderate advisories; decisions V1–V6; nothing created or deployed),
+  `2026-11-16-admin-a9-phase-a-hosting-assessment.md` (the phase A evidence log, in progress: A14 done, P-1),
   `2026-11-16-admin-a9-f1-correction-hosting-preflight.md` (Admin / CMS program, A9 F-1
   correction and Namecheap preflight assistance — a fixed page that is not live gets the localized 404 in database
   releases, the static release byte-identical; the read-only phase A checklist `A9-STAGING-PACKAGE.md` §1A; H1–H14 still
@@ -539,8 +542,34 @@
   C4 `X-Robots-Tag: noindex, nofollow` and a database-content build refused on Vercel, C5 uploads off
   (`RAWASY_DATA_DIR` unset). Not as built: the database-backed public site (see the Vercel gotchas). Deploy by CLI
   from a clean clone, no Git connection, preview only, Vercel Authentication, no custom domain, toolbar off. The
-  account is on Hobby with a Pro trial available. **Next.js 16.4.1 has 7 new moderate advisories** (fixed in 16.4.6;
-  production audit 1): the patch is the Owner's decision V6, not done.
+  account is on Hobby with a Pro trial available. **Next.js 16.4.1 has 7 new moderate advisories** (the report said
+  16.4.6; the minimum patched version is 16.4.5): done in V6, below.
+  **V6 and the Vercel test branch** (the user's "VERCEL TEST PREPARATION AUTHORIZATION" brief: V1 static website +
+  Admin / CMS, V2 Pro trial, V3 uploads off, V4 import the approved content, V5 MariaDB Cloud free tier if it meets
+  every requirement — no paid database without approval —, V6 the Next.js correction, the branch approved; report
+  `2026-11-27-v6-security-vercel-test-branch.md`). **Security-qualified commit `414a856`**: `next` 16.4.1 → **16.4.5**
+  (the seven GHSAs' patched version; 16.4.6 adds no security fix and compresses route-handler answers, so not taken),
+  lockfile `next`, `@next/env`, `@next/swc-*` only, `npm audit --omit=dev` 0; rollback checkpoint
+  `preserve/pre-next-16.4.5` at `8f2fc24`. Fresh-clone regression and public parity against the 16.4.1 release: see the
+  report (690 / 690 prerendered public files equal once normalised, CSS 9 / 9, fonts 43 / 43 by bytes, browser modules
+  237 / 240 — the other 3 + 1 removed are Next's bootstrap —, HTTP 224 / 224, visible HTML 108 / 108). **`vercel-test`
+  (`b3d5fb6`, from `414a856`, pushed, never merged)**: C1 `.vercelignore` as an allowlist (Vercel ignores `.gitignore`)
+  + `scripts/vercel-withhold.mjs` (the packaging rule, cross-checked with the release baseline; deletes and fails),
+  C2 `outputFileTracingIncludes` for sharp (Vercel builds only), C3 `DB_SSL=require` / `DB_SSL_CA` (chain, host name via
+  mysql2's `verifyIdentity`, TLS 1.2+; refused on Vercel without it; the migration CLI too; backups refuse TLS), C4
+  `vercel.json` (X-Robots-Tag noindex on every answer, Git deployments off, region `cle1` = AWS us-east-2) and a
+  database-content build refused on Vercel, C5 the media store refuses to open on Vercel; `scripts/vercel-db-probe.mjs`;
+  `scripts/vercel-db-setup.mjs` (the database and its REQUIRE SSL user as the provider's administrator, the password
+  written into the local file unseen); `docs/VERCEL-TEST.md` (operator steps). Everything keys on `VERCEL`: the
+  branch's Namecheap build has the same public output as `414a856`. **The Vercel project exists** (the user's follow-up:
+  Pro trial active, team Rawasy Metal `rawasy-metal` / `team_BBP4KWVysP1eB0U7sHhGL3xx`, until 11 December 2026, $20
+  credit): `rawasy-vtest` (`prj_WHim5nmieVKKuLibSbzhS2CZJ1TT`), created through the Vercel connector without Git,
+  Vercel Authentication on all deployments, toolbar off, Node.js 22.x, nine non-secret Preview variables
+  (`ADMIN_BASE_URL` = `https://rawasy-vtest-rawasy-metal.vercel.app`, the planned alias); the database values and the
+  two secrets come from the Owner's computer (guide §2–§3). Never modify the account's other team or projects, connect
+  Git, use paid features or exceed the trial credit. **Deployment NO-GO** until the test database exists, the probe
+  passes on it, the remaining variables are set, and the Owner approves the deployment: never `--prod`, a custom
+  domain, DNS, Namecheap or the VPS.
   **Recorded for later, not done in A5** (the A5 brief): A9 must decouple public uploaded-media delivery (`/media/u/**`)
   from `ADMIN_ENABLED` before public content uses it — the gate is unchanged; the Owner-approved fix for the
   reduced-motion press is `scale: none` for pressed `.btn` in the reduced-motion rule — the public stylesheet is frozen
@@ -3247,3 +3276,32 @@ geometry (`src/components/home/hero/plate-geometry.ts`), the signature geometry
 - Next.js 16.4 checks npm's advisory database during `next build` and, when it detects an automated agent, stops the
   first build after a new advisory with `SecurityFatalError` and an upgrade recommendation ("retry the same command to
   continue"); the retry builds. Never upgrade on that prompt: a version change is the Owner's decision.
+- **Next.js 16.4.1 → 16.4.5 build output** (V6): the prerendered pages, page data and CSS are byte-identical once the
+  build id, chunk names and font file names are normalised; 16.4.5 renames font files' first part only
+  (`0b1dc8ddaa74ba49-s.0e__wj8580tc5.woff2` → `12d4e8c1f08b4a66-s.…`, same bytes; two files can share bytes, so map by
+  bytes *and* name shape), drops the `(()=>{"use strict";…})()` chunk wrapper for a `"use strict"` in each module, and
+  changes only Next's bootstrap modules. Compare browser JS module by module: parse the `[script, id…, factory, …]`
+  push list (ids can be grouped in nested arrays, and several ids can share one factory), re-minify each factory with
+  terser's `nth_identifier` set to a scope-order namer (`{ get: (n) => \`v${n}_\` }`): its default naming follows the
+  input's character frequencies, so renamed locals otherwise never compare equal (the V6 `modcmp.cjs`).
+- **The Vercel CLI uploads** what its defaults and `.vercelignore` leave in; it never reads `.gitignore` (65.15.0's
+  `getVercelIgnore`), so an `.env.vtest` would be uploaded by a deny-list. The vercel-test branch's `.vercelignore` is
+  an allowlist (`/*` then `!/src` …). `vercel build` sets `VERCEL=1` and `NOW_BUILDER=1` for the build.
+- mysql2 3.24's TLS checks the certificate's host name only with `ssl.verifyIdentity: true` (`rejectUnauthorized` alone
+  verifies the chain), and never for an IP address (no SNI name). MariaDB 11.4 enables TLS by default with its own
+  self-signed certificate, so "the server offers TLS" proves nothing about verification: test a wrong CA and a wrong
+  host name (the V6 TLS drill).
+- `scripts/admin-bootstrap.mjs`'s Owner set-up link lasts 30 minutes: on a new environment run it only once the site
+  answers at the link's address (`--reset` issues a new one).
+- google.com can be reachable from a cloud session: the V6 session's network allowed it, though every earlier one
+  blocked it. The Contact page's Google Maps frame then loads and asks fonts.googleapis.com / fonts.gstatic.com for
+  Google's own fonts. `site.spec.ts`'s "no font from Google" check counts requests from every frame, so it fails:
+  611 / 612 on the 16.4.1 and 16.4.5 releases alike, with 0 requests from the website's own frame. Run
+  `curl -s -o /dev/null -w '%{http_code}' https://www.google.com/maps` before reading that failure.
+- **Vercel's CLI 65 connects GitHub by itself** when it runs without prompts (`--yes`, or any agent): its set-up's
+  `resolveGitConnectIntent` takes the folder's `origin` remote whenever prompts are skipped, so `vercel link --yes` in a
+  Git checkout links the repository to the project. The vercel-test steps run in a copy with `.git` deleted, outside any
+  repository (`git rev-parse --is-inside-work-tree` must fail); the commit is kept in `DEPLOYED_COMMIT` (not uploaded).
+- A new Vercel project defaults to Node.js 26.x (November 2026): set 22.x (`update_project` `nodeVersion`) before a build.
+- The Vercel connector sees only the teams it has been granted: a new team answers 403 with its `teamId` in the error;
+  `authorize_team_access` gives a one-use consent link (10 minutes) for the user.
