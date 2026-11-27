@@ -7,6 +7,11 @@ database-backed public publishing and media uploads are excluded.
 This branch is never merged into `claude/new-session-5eijs6` or `main`. Production stays the Namecheap release
 (`server.js`, `scripts/package-namecheap.mjs`, the staging package), unchanged.
 
+**Status (27 November 2026):** the protected Preview of `bab2217` (`dpl_7dHk5M1rta72jrozmVP5hp1EUekR`) is technically
+accepted by the Owner within the temporary test scope, and preserved with its test database for the Owner's own
+review; the database firewall is back to the Owner's computer alone. No teardown (§6) until the Owner says so. Closure
+report: `docs/reports/2026-11-27-vercel-test-closure.md`.
+
 ## What this branch changes, and only on Vercel
 
 Every Vercel-only behaviour keys on `VERCEL`, which Vercel sets in its builds and functions. A Namecheap build never

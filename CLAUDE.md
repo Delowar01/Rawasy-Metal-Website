@@ -18,7 +18,13 @@
   something failed or was skipped), items needing RAWASY's confirmation, known limitations, how to
   run, and next steps.
 - Also save the report as `docs/reports/YYYY-MM-DD-<topic>.md`, then commit and push it with the work.
-- Latest report: `docs/reports/2026-11-27-vercel-test-preview-cms-acceptance.md` (the protected Vercel Preview of
+- Latest report: `docs/reports/2026-11-27-vercel-test-closure.md` (the Vercel test's closure and consolidated report:
+  the Owner's technical acceptance of `bab2217` / `dpl_7dHk5M1rta72jrozmVP5hp1EUekR` within the temporary test scope
+  recorded; the Preview, the test database, the restricted firewall, the reports, checkpoints and the session's
+  evidence (`D:\Rawasy Metal Vercel Test\evidence\2026-11-27-vercel-test`, not committed) preserved and verified; the
+  four local `mariadbd` Windows Firewall rules found already removed by the Owner at 21:18; the remaining production
+  limitations; STOPPED at the Owner review gate — final Owner acceptance pending, no teardown until the Owner says so).
+  Before it: `docs/reports/2026-11-27-vercel-test-preview-cms-acceptance.md` (the protected Vercel Preview of
   `bab2217` at https://rawasy-vtest-rawasy-metal.vercel.app — Vercel's first deployment was a staged, unpromoted one,
   removed after the Preview; the website, noindex, the 13 held-back files and EN/AR × light/dark × desktop/mobile
   verified; the CMS in a 55-minute D-4 window: Owner with 2FA, content imported (legal unpublished), edit / preview /

@@ -225,3 +225,14 @@ All of it goes at teardown with the database (runbook §6).
 
 The Owner reviews the site behind the Vercel login. Any further admin use needs a new, time-boxed D-4 window. Then
 teardown.
+
+## Correction (closure, 27 November 2026, 23:50)
+
+Found during the closure (`2026-11-27-vercel-test-closure.md`, section 4); the text above is kept as written.
+- **Windows Firewall** (section 2 "Disclosed" and section 11 item 3): the four `mariadbd` Allow rules no longer
+  existed when this report was written. The firewall log shows them deleted at 21:18:22 and 21:18:31 by the Owner's
+  Windows account through WMI (the elevated `Remove-NetFirewallRule` given in the Stage 1 report); none of this
+  session's tool calls removed them. Nothing is left to remove.
+- **The closure checks' sign-ins** (sections 8 and 9): the database records **one** failed sign-in for
+  `closure-check@example.invalid`, at **23:08:52** (the baseline, written "23:10" above), not two. The checks after the
+  closure (23:13:17 and, at the closure, 23:45:57) never reached the database, so they left no row.
