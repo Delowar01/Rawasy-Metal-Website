@@ -176,8 +176,10 @@ window.**
 
 Before opening:
 1. The checks of §2 passed (no FAIL), the Preview variables are verified (§3), and the deployment is approved (§4).
-2. **The administrator account**: in MariaDB Cloud's dashboard, give the administrator a new password just before
-   opening; keep it nowhere on the computer (`.env.vtest-admin` is deleted) and never in Vercel. The app never uses it.
+2. **The administrator account**: keep its password nowhere on the computer (`.env.vtest-admin` is deleted) and never
+   in Vercel; the app never uses it. MariaDB Cloud's serverless tier offers no rotation in its dashboard, and an
+   `ALTER USER` by the administrator is accepted but not applied (measured 27 November 2026), so it cannot be rotated
+   there: keep the window short.
 3. **The app account** stays as it is: rights on `rawasy_vtest` only, a 32-character random password, and the endpoint
    admits no plain-text sign-in (the probe's `plain text` line). The client refuses anything but verified TLS 1.2+.
 4. Note the firewall's current entries (a screenshot), so that they can be put back exactly.
@@ -189,8 +191,11 @@ Open, test, close — in one sitting, at most two hours:
 4. Prove it is closed: from the computer, `node --env-file=.env.vtest scripts/vercel-db-probe.mjs` still connects
    (the computer's address is still allowed); from the deployment, the admin's sign-in page now reports that the
    database is unavailable (Vercel's addresses are refused again).
-5. Give the administrator another new password in the dashboard, and look at the dashboard's connection history for
-   anything that was not the test.
+5. Look at the dashboard's connection history for anything that was not the test.
+
+Run the content import (§5) while nobody edits in the admin: it is one transaction, and over a slow link it holds the
+Owner's account row for its whole length (33 minutes on 27 November 2026), so the Owner's sign-ins and saves meanwhile
+fail with "the admin database is unavailable (ER_LOCK_WAIT_TIMEOUT)".
 
 Stop at once and close the firewall if anything unexpected shows: connections nobody made, errors naming another
 account, or a check that fails.
@@ -203,6 +208,12 @@ npx vercel@65.15.0 alias set <the deployment address it prints> rawasy-vtest-raw
 ```
 
 - `deploy` makes a preview deployment. Never add `--prod`.
+- **A project's first deployment**: Vercel assigns it to Production whatever the target, and CLI 65 refuses a first
+  Preview ("ask the user before deploying to Production"). With the Owner's approval only: first
+  `npx vercel@65.15.0 deploy --prod --skip-domain --scope rawasy-metal` (unpromoted: no domain points at it; built with
+  the empty Production environment, so no admin and no database), then the Preview above, then
+  `npx vercel@65.15.0 remove <the staged deployment's address> --scope rawasy-metal --confirm-name <the same> --yes`.
+  Done on 27 November 2026; the project keeps no Production deployment.
 - If the alias is refused, choose another `*-rawasy-metal.vercel.app` name. Then set `ADMIN_BASE_URL` to it (and in
   `.env.vtest`), and deploy again: the admin accepts changes only from that address.
 

@@ -18,7 +18,13 @@
   something failed or was skipped), items needing RAWASY's confirmation, known limitations, how to
   run, and next steps.
 - Also save the report as `docs/reports/YYYY-MM-DD-<topic>.md`, then commit and push it with the work.
-- Latest report: `docs/reports/2026-11-27-vercel-test-db-compat.md` (the Vercel test database: the Owner's D-1 to D-3
+- Latest report: `docs/reports/2026-11-27-vercel-test-preview-cms-acceptance.md` (the protected Vercel Preview of
+  `bab2217` at https://rawasy-vtest-rawasy-metal.vercel.app — Vercel's first deployment was a staged, unpromoted one,
+  removed after the Preview; the website, noindex, the 13 held-back files and EN/AR × light/dark × desktop/mobile
+  verified; the CMS in a 55-minute D-4 window: Owner with 2FA, content imported (legal unpublished), edit / preview /
+  publish / audit, media, access control, no mail or enquiries; firewall closed and verified; local integration 591 /
+  598 on 12.3.3 and 11.4.13 with baseline-identical Windows failures, admin 176 / 176; accepted technically, not
+  self-approved). Before it: `2026-11-27-vercel-test-db-compat.md` (the Vercel test database: the Owner's D-1 to D-3
   built and verified on MariaDB Cloud 12.3.3 — TLS ends at its MaxScale proxy, so the app account is REQUIRE NONE only
   after a throwaway account proved the endpoint admits no plain text; the probe's transport checks; connection
   collation, snapshot isolation off, 15 s idle timeout, a policy-proof password; 13 migrations and the release media
