@@ -73,7 +73,7 @@ AUTH_ENCRYPTION_KEY_VERSION=1
 Then, in order:
 
 1. `node --env-file=.env.vtest scripts/vercel-db-probe.mjs`
-   - Every line must be PASS (read any WARN). It prints no host, user or password.
+   - No line may say FAIL; read any WARN. It prints no host, user or password.
    - It creates and drops two tables named `rawasy_probe_<random>`.
 2. `node --env-file=.env.vtest scripts/db-migrate.mjs up`
    - An empty database needs no backup file.
