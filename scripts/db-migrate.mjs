@@ -82,6 +82,8 @@ try {
     host: options.host,
     port: options.port,
     socketPath: options.socketPath,
+    // vercel-test branch: DB_SSL=require gives the migration the app's verified TLS (src/server/db/pool.ts).
+    ...(options.ssl ? { ssl: options.ssl } : {}),
     user: options.user,
     password: options.password,
     database: options.database,

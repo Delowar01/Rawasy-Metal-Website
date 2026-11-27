@@ -34,11 +34,23 @@ export function assertNotBuildPhase(env: Record<string, string | undefined> = pr
   if (env.NEXT_PHASE === "phase-production-build") throw new BuildPhaseDatabaseError();
 }
 
+/**
+ * mysql2's TLS options for `DB_SSL=require` (vercel-test branch): the chain verified (`rejectUnauthorized`), the
+ * certificate checked against the host name (`verifyIdentity`: mysql2 skips that check without it), TLS 1.2 or later.
+ * mysql2 refuses a server that offers no TLS (HANDSHAKE_NO_SSL_SUPPORT).
+ */
+export function tlsOptions(config: DbConfig): PoolOptions["ssl"] | undefined {
+  if (!config.tls) return undefined;
+  return { rejectUnauthorized: true, verifyIdentity: true, minVersion: "TLSv1.2", ...(config.tls.ca ? { ca: config.tls.ca } : {}) };
+}
+
 export function poolOptions(config: DbConfig): PoolOptions {
+  const ssl = tlsOptions(config);
   return {
     host: config.socketPath ? undefined : config.host,
     port: config.socketPath ? undefined : config.port,
     socketPath: config.socketPath,
+    ...(ssl ? { ssl } : {}),
     user: config.user,
     password: config.password,
     database: config.database,

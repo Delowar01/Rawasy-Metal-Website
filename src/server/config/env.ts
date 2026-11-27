@@ -7,6 +7,8 @@
  *
  * Variable names and their meaning: docs/admin/A1-SECURITY-RBAC.md §12 and `.env.example`.
  */
+import { readFileSync } from "node:fs";
+import { isIP } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
@@ -59,10 +61,51 @@ export interface DbConfig {
   database: string;
   /** Connections one app process may open. Production default 2 until the account is measured (A1 §4.2); cap 4. */
   poolLimit: number;
+  /**
+   * Verified TLS to the server (`DB_SSL=require`, vercel-test branch): the certificate chain is checked against `ca`
+   * (`DB_SSL_CA`), or against Node's public roots when unset, and the certificate must name `host`. Unset: no TLS, as on
+   * Namecheap, where the database is on the same machine.
+   */
+  tls?: { ca?: string };
 }
 
 export const DB_POOL_LIMIT_DEFAULT = 2;
 export const DB_POOL_LIMIT_MAX = 4;
+
+const PEM_CERTIFICATE = /-----BEGIN CERTIFICATE-----[A-Za-z0-9+/=\s]+-----END CERTIFICATE-----/;
+
+/**
+ * `DB_SSL_CA`: the certificate authority's PEM text (a hosting dashboard's environment variable; `\n` written as two
+ * characters is accepted), or the path of a PEM file (a command run on a computer). Anything else is refused.
+ */
+export function readCaCertificate(value: string): string {
+  const text = value.includes("-----BEGIN") ? value.replace(/\\n/g, "\n") : readCaFile(value);
+  if (!PEM_CERTIFICATE.test(text)) throw new ConfigError("DB_SSL_CA must be a PEM certificate (or the path of a PEM file).");
+  return text;
+}
+
+function readCaFile(path: string): string {
+  try {
+    // `turbopackIgnore`: a path known only at run time (a CLI's argument), never part of the build.
+    return readFileSync(/* turbopackIgnore: true */ path, "utf8");
+  } catch {
+    throw new ConfigError("DB_SSL_CA must be a PEM certificate (or the path of a readable PEM file).");
+  }
+}
+
+function readDbTls(env: Env, host: string, socketPath: string | undefined): DbConfig["tls"] {
+  const mode = env.DB_SSL?.trim() || undefined;
+  const ca = env.DB_SSL_CA?.trim() || undefined;
+  if (mode !== undefined && mode !== "require") throw new ConfigError("DB_SSL must be require (or unset).");
+  if (ca && !mode) throw new ConfigError("DB_SSL_CA needs DB_SSL=require.");
+  // On Vercel the database is reached over the internet: never without verified TLS.
+  if (env.VERCEL && !mode) throw new ConfigError("DB_SSL must be require on Vercel (the database is reached over the internet).");
+  if (!mode) return undefined;
+  if (socketPath) throw new ConfigError("DB_SSL=require needs DB_HOST, not DB_SOCKET_PATH.");
+  // The certificate is checked against the host name; an IP address would skip that check (mysql2, Node's TLS).
+  if (isIP(host)) throw new ConfigError("DB_SSL=require needs DB_HOST to be the server's host name, not an IP address.");
+  return ca ? { ca: readCaCertificate(ca) } : {};
+}
 
 export function readDbConfig(env: Env = process.env): DbConfig {
   const required = (name: string) => {
@@ -72,10 +115,14 @@ export function readDbConfig(env: Env = process.env): DbConfig {
   };
   const database = required("DB_NAME");
   if (!/^[A-Za-z0-9_]{1,64}$/.test(database)) throw new ConfigError("DB_NAME may hold letters, digits and _ only.");
+  const host = env.DB_HOST?.trim() || "127.0.0.1";
+  const socketPath = env.DB_SOCKET_PATH?.trim() || undefined;
+  const tls = readDbTls(env, host, socketPath);
   return {
-    host: env.DB_HOST?.trim() || "127.0.0.1",
+    host,
     port: parse(intIn(1, 65535), env.DB_PORT ?? 3306, "DB_PORT", "must be a port number"),
-    socketPath: env.DB_SOCKET_PATH?.trim() || undefined,
+    socketPath,
+    ...(tls ? { tls } : {}),
     user: required("DB_USER"),
     password: env.DB_PASSWORD ?? "",
     database,

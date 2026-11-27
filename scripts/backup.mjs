@@ -73,6 +73,9 @@ const fingerprint = () => {
 };
 const access = () => {
   const config = readDbConfig(process.env);
+  // vercel-test branch: the backup tools and mariadb-dump connect without TLS, so a database reached with DB_SSL=require
+  // is refused here rather than read over an unencrypted connection (backups are not part of the Vercel test).
+  if (config.tls) throw new BackupError("Backups do not support DB_SSL=require (the Vercel test database): nothing was read.");
   return { host: config.host, port: config.port, socketPath: config.socketPath, user: config.user, password: config.password, database: config.database };
 };
 
