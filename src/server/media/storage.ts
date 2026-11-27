@@ -78,6 +78,9 @@ type Env = Record<string, string | undefined>;
  * `public` / `public_html` folder. Unset: a configuration error, raised only when media storage is actually used.
  */
 export function dataDirFrom(env: Env = process.env, cwd: string = process.cwd()): string {
+  // vercel-test branch: a Vercel function has no persistent disk (each instance its own, lost when it stops), so media
+  // storage stays off there whatever RAWASY_DATA_DIR says. Uploads answer "not configured"; release photos are unchanged.
+  if (env.VERCEL) throw new StorageConfigError("Media storage is off on Vercel (no persistent disk): uploads are disabled for the test.");
   const raw = env[DATA_DIR_ENV]?.trim();
   if (!raw) throw new StorageConfigError(`${DATA_DIR_ENV} is not set (media storage).`);
   if (!isAbsolute(raw)) throw new StorageConfigError(`${DATA_DIR_ENV} must be an absolute path.`);
