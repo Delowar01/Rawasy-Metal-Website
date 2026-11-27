@@ -48,6 +48,18 @@ if (!target || args.some((a) => !a.startsWith("--write-password=") && a !== "--n
   stop("usage: node --env-file=.env.vtest --env-file=.env.vtest-admin scripts/vercel-db-setup.mjs --write-password=.env.vtest [--new-password]", 1);
 }
 if (!existsSync(target)) stop(`${target} does not exist: write it first (docs/VERCEL-TEST.md §2).`);
+// `node --env-file` never overrides a variable the terminal already sets: a DB_* value left there from other work would
+// point this at another server. Every DB_* line of the file must be what this process sees.
+const fileValue = (raw) => {
+  const text = raw.trim();
+  const quoted = /^(["'`])(.*)\1$/.exec(text);
+  return quoted ? quoted[2] : text.replace(/\s+#.*$/, "");
+};
+for (const [, name, value] of readFileSync(target, "utf8").matchAll(/^(DB_[A-Z_]+)=(.*)$/gm)) {
+  if (name !== "DB_PASSWORD" && (process.env[name] ?? "") !== fileValue(value)) {
+    stop(`${name} in this terminal differs from ${target} (node --env-file does not override it): open a new terminal without DB_* variables.`);
+  }
+}
 if (process.env.DB_SSL?.trim() !== "require") stop("DB_SSL=require is required: the test database is reached over the internet.");
 const adminUser = process.env.DB_ADMIN_USER?.trim();
 if (!adminUser || !process.env.DB_ADMIN_PASSWORD) stop("DB_ADMIN_USER and DB_ADMIN_PASSWORD are not set (the provider's administrator, in .env.vtest-admin).");

@@ -108,7 +108,8 @@ You need Node.js 22.22 and Git.
    DB_ADMIN_PASSWORD=<its password>
    ```
 
-4. Run these commands, in order:
+4. Run these commands, in order, in a **new terminal where no `DB_*` variable is set**: `node --env-file` never
+   overrides a variable the terminal already has. The set-up script refuses if one differs from `.env.vtest`.
    1. `node --env-file=.env.vtest --env-file=.env.vtest-admin scripts/vercel-db-setup.mjs --write-password=.env.vtest`
       - It creates the database and `rawasy_vt` (`REQUIRE SSL`, rights on that database only).
       - It writes the new password into `.env.vtest`, without showing it, and signs in as the user to prove it.

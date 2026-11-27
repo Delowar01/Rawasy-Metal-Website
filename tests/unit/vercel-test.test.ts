@@ -91,7 +91,7 @@ describe("the test database's set-up (scripts/vercel-db-setup.mjs)", () => {
     }
   };
 
-  test("refuses, before connecting, without its file, verified TLS, the administrator, a new user, or with a password already saved", () => {
+  test("refuses, before connecting: no file, a DB_* value from the terminal that differs from it, no verified TLS, no administrator, not a new user, an IP address, a password already saved", () => {
     const dir = mkdtempSync(join(tmpdir(), "vtsetup-"));
     try {
       const file = join(dir, ".env.vtest");
@@ -105,13 +105,17 @@ describe("the test database's set-up (scripts/vercel-db-setup.mjs)", () => {
         [[`--write-password=${file}`], { ...base, DB_ADMIN_PASSWORD: "" }, /DB_ADMIN_USER and DB_ADMIN_PASSWORD/],
         [[`--write-password=${file}`], { ...base, DB_USER: "admin" }, /must be a new user/],
         [[`--write-password=${file}`], { ...base, DB_USER: "bad-name" }, /letters, digits and _/],
-        [[`--write-password=${file}`], { ...base, DB_HOST: "203.0.113.5" }, /not an IP address/],
+        [[`--write-password=${file}`], { ...base, DB_HOST: "other.example.test" }, /DB_HOST in this terminal differs/],
       ];
       for (const [args, env, message] of cases) {
         const result = run(args, env);
         assert.equal(result.status, 1, `${args.join(" ")} ${JSON.stringify(env)}`);
         assert.match(result.stderr, message);
       }
+      writeFileSync(file, "DB_HOST=203.0.113.5\n");
+      const ip = run([`--write-password=${file}`], { ...base, DB_HOST: "203.0.113.5" });
+      assert.equal(ip.status, 1);
+      assert.match(ip.stderr, /not an IP address/);
       writeFileSync(file, "DB_HOST=db.example.test\nDB_PASSWORD=kept\n");
       const kept = run([`--write-password=${file}`], base);
       assert.equal(kept.status, 1);
