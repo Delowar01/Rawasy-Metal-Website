@@ -2,6 +2,11 @@
 
 # RAWASY Metal Website — project memory
 
+> **This is the `vercel-test` branch** (the Owner's Vercel test authorization, C1–C5): a temporary, private Vercel test of
+> the static website and the Admin / CMS. Never merge it into `claude/new-session-5eijs6` or `main`; production stays the
+> Namecheap release. Its changes, its rules and the operator steps: `docs/VERCEL-TEST.md`. Every Vercel-only behaviour
+> keys on `VERCEL`, so a build without it is the Namecheap release.
+
 ## How the user wants reports
 
 - When a task or stage is finished, send a **complete report inside one copyable code block**. Use a
